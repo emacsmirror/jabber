@@ -15,6 +15,17 @@ ifeq ($(UNAME),OpenBSD)
 LDLIBS += -lc
 endif
 
+# CRYPTO selects the picomemo crypto backend: mbedtls (default) or openssl.
+CRYPTO ?= mbedtls
+ifeq ($(filter $(CRYPTO),mbedtls openssl),)
+$(error Unsupported CRYPTO=$(CRYPTO): use mbedtls or openssl)
+endif
+ifneq ($(CRYPTO),mbedtls)
+ifneq ($(MBED_STATIC),)
+$(warning MBED_STATIC has no effect with CRYPTO=$(CRYPTO))
+endif
+endif
+
 MBED_MIN_VERSION = 3.0.0
 MBED_CHECK = pkg-config --atleast-version=$(MBED_MIN_VERSION) mbedcrypto 2>/dev/null
 # MBED_STATIC=1 links libmbedcrypto.a into the module, leaving only
@@ -33,35 +44,63 @@ MBED_FLAGS ?= $(shell test -f $(MBED_ARCHIVE) && $(MBED_CHECK) \
 endif
 MBED_FLAGS ?= $(shell $(MBED_CHECK) && pkg-config --cflags --libs mbedcrypto 2>/dev/null)
 
-SRCS = jabber-omemo-core.c picomemo/omemo.c picomemo/hacl.c picomemo/mbedtls.c
+# As in picomemo's Makefile, openssl needs only libcrypto in practice; the
+# pkg-config fallback keeps builds working where no .pc file is installed.
+OPENSSL_FLAGS ?= $(shell pkg-config --cflags --libs openssl 2>/dev/null || echo -lcrypto)
+
+ifeq ($(CRYPTO),openssl)
+CRYPTO_DRIVER = picomemo/openssl.c
+CRYPTO_CPPFLAGS = -DJABBER_OMEMO_OPENSSL=1
+CRYPTO_FLAGS ?= $(OPENSSL_FLAGS)
+else
+CRYPTO_DRIVER = picomemo/mbedtls.c
+CRYPTO_FLAGS ?= $(MBED_FLAGS)
+endif
+
+SRCS = jabber-omemo-core.c picomemo/omemo.c picomemo/hacl.c $(CRYPTO_DRIVER)
 TARGET = jabber-omemo-core$(SOEXT)
 INSTALL_DIR ?= $(if $(wildcard ../lisp),../lisp,..)
+CRYPTO_STAMP = .crypto-backend
 
 all: $(INSTALL_DIR)/$(TARGET)
 
-$(TARGET): $(SRCS) picomemo/omemo.h picomemo/driver.h
-ifeq ($(MBED_FLAGS),)
-	$(error libmbedcrypto >= $(MBED_MIN_VERSION) not found$(if $(MBED_STATIC), (MBED_STATIC needs libmbedcrypto.a)). Install libmbedtls-dev or set MBED_FLAGS manually)
+# The module has a fixed name, so switching backends must invalidate it even
+# when the newly selected source is older than the existing shared object.
+# The stamp is rewritten only when CRYPTO changes, so normal builds stay
+# incremental.
+.PHONY: FORCE
+FORCE:
+
+$(CRYPTO_STAMP): FORCE
+	@echo '$(CRYPTO)' | cmp -s - $@ 2>/dev/null || echo '$(CRYPTO)' > $@
+
+$(TARGET): $(SRCS) picomemo/omemo.h picomemo/driver.h $(CRYPTO_STAMP)
+ifeq ($(CRYPTO_FLAGS),)
+ifeq ($(CRYPTO),mbedtls)
+	$(error libmbedcrypto >= $(MBED_MIN_VERSION) not found$(if $(MBED_STATIC), (MBED_STATIC needs libmbedcrypto.a)). Install libmbedtls-dev or set CRYPTO_FLAGS manually)
+else
+	$(error OpenSSL development files not found. Install libssl-dev or set CRYPTO_FLAGS manually)
 endif
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(MBED_FLAGS) $(LDLIBS)
+endif
+	$(CC) $(CFLAGS) $(CRYPTO_CPPFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(CRYPTO_FLAGS) $(LDLIBS)
 
 $(INSTALL_DIR)/$(TARGET): $(TARGET)
 	cp $< $@
 
 # Standalone fault injection; never linked into the Emacs module.
-TEST_TARGET = omemo-c-test
-# Rename only the backend call, not the real implementation in libmbedcrypto.
+# Rename only the picomemo driver call, so this works with either backend.
+# The backend itself is linked unmodified as the "real" implementation.
 # This uses the C preprocessor instead of GNU ld's nonportable --wrap option.
-CBC_TEST_OBJECT = omemo-c-test-mbedtls.o
-$(CBC_TEST_OBJECT): picomemo/mbedtls.c picomemo/omemo.h picomemo/driver.h
-	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(MBED_FLAGS) \
-	  -Dmbedtls_aes_crypt_cbc=__wrap_mbedtls_aes_crypt_cbc -c -o $@ $<
+TEST_TARGET = omemo-c-test
+CBC_TEST_OBJECT = omemo-c-test-omemo.o
+$(CBC_TEST_OBJECT): picomemo/omemo.c picomemo/omemo.h picomemo/driver.h
+	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
+	  -DomemoDriverAesEncrypt=__wrap_omemoDriverAesEncrypt -c -o $@ $<
 
-$(TEST_TARGET): ../tests/omemo-c-test.c $(filter-out jabber-omemo-core.c picomemo/mbedtls.c,$(SRCS)) $(CBC_TEST_OBJECT) picomemo/omemo.h picomemo/driver.h
-	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) \
-	  -D__real_mbedtls_aes_crypt_cbc=mbedtls_aes_crypt_cbc -o $@ $< \
-	  $(filter-out jabber-omemo-core.c picomemo/mbedtls.c,$(SRCS)) \
-	  $(CBC_TEST_OBJECT) $(MBED_FLAGS) $(LDLIBS)
+$(TEST_TARGET): ../tests/omemo-c-test.c $(CBC_TEST_OBJECT) picomemo/hacl.c $(CRYPTO_DRIVER) picomemo/omemo.h picomemo/driver.h
+	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
+	  -D__real_omemoDriverAesEncrypt=omemoDriverAesEncrypt -o $@ $< \
+	  $(CBC_TEST_OBJECT) picomemo/hacl.c $(CRYPTO_DRIVER) $(CRYPTO_FLAGS) $(LDLIBS)
 
 RANDOM_TESTS = omemo-random-test omemo-random-openbsd-test
 # Linux headers can simulate Android's syscall macro, not its native ABI.
@@ -69,10 +108,10 @@ ifeq ($(UNAME),Linux)
 RANDOM_TESTS += omemo-random-android-test
 endif
 $(RANDOM_TESTS): ../tests/omemo-random-test.c $(SRCS) picomemo/omemo.h picomemo/driver.h
-	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) \
+	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
 	  $(if $(filter omemo-random-openbsd-test,$@),-DTEST_OPENBSD) \
 	  $(if $(filter omemo-random-android-test,$@),-DTEST_ANDROID) \
-	  -o $@ $< $(filter-out jabber-omemo-core.c,$(SRCS)) $(MBED_FLAGS)
+	  -o $@ $< $(filter-out jabber-omemo-core.c,$(SRCS)) $(CRYPTO_FLAGS) $(LDLIBS)
 
 check-random: $(RANDOM_TESTS)
 	@set -e; for test in $(RANDOM_TESTS); do ./$$test; done
@@ -84,6 +123,6 @@ check: $(TEST_TARGET) check-random
 .PHONY: check check-random
 
 clean:
-	rm -f $(TARGET) $(INSTALL_DIR)/$(TARGET) $(TEST_TARGET) $(CBC_TEST_OBJECT) $(RANDOM_TESTS)
+	rm -f $(TARGET) $(INSTALL_DIR)/$(TARGET) $(TEST_TARGET) $(CBC_TEST_OBJECT) $(RANDOM_TESTS) $(CRYPTO_STAMP)
 
 .PHONY: all clean

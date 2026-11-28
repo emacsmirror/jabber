@@ -10,7 +10,6 @@
 #include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include <mbedtls/gcm.h>
 #include "picomemo/omemo.h"
 #if defined(__ANDROID__) || defined(TEST_ANDROID)
 #include <stdarg.h>
