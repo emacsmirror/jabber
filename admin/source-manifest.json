@@ -109,6 +109,7 @@
   "src/picomemo/driver.h",
   "src/picomemo/hacl.c",
   "src/picomemo/mbedtls.c",
+  "src/picomemo/openssl.c",
   "src/picomemo/omemo.c",
   "src/picomemo/omemo.h",
   "tests/fixtures/archive-schema-v11.eld",
