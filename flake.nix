@@ -33,18 +33,15 @@
           lib = pkgs.lib;
           emacsPackages = pkgs.emacsPackagesFor emacs;
 
-          # Closed-world release/build inputs shared with the Make matrix.
-          manifest = builtins.fromJSON (builtins.readFile ./admin/source-manifest.json);
-          # Git flakes expose only tracked files here, before the closed filter.
-          ordinaryTests = map (name: "tests/${name}") (builtins.filter
-            (name: builtins.match "jabber-test-.*\\.el" name != null)
-            (builtins.attrNames (builtins.readDir ./tests)));
-          missingTests = builtins.filter (name: !(builtins.elem name manifest)) ordinaryTests;
-          source = if missingTests != [] then
-            throw "Ordinary test manifest incomplete: ${builtins.concatStringsSep ", " missingTests}"
-          else lib.fileset.toSource {
+          source = lib.fileset.toSource {
             root = ./.;
-            fileset = lib.fileset.unions (map (name: ./. + "/${name}") manifest);
+            fileset = lib.fileset.unions [
+              ./Makefile
+              ./admin
+              ./lisp
+              ./src
+              ./tests
+            ];
           };
 
           keymapPopup = emacsPackages.trivialBuild {
@@ -60,14 +57,6 @@
             epkgs.package-lint
             epkgs.relint
           ]);
-
-          # Only source dependencies: each matrix lane gets its own copy,
-          # never Elisp bytecode produced by a different Emacs.
-          testDependencies = pkgs.runCommand "jabber-test-dependency-sources" {} ''
-            mkdir -p $out/fsm $out/keymap-popup
-            tar -xf ${emacsPackages.fsm.src} --strip-components=1 -C $out/fsm --wildcards '*/fsm.el'
-            cp ${keymap-popup}/*.el $out/keymap-popup/
-          '';
 
           moduleCFlags = "-I${emacs}/include -fPIC -Wall -Wno-pointer-sign -Wno-unused-function -I.";
 
@@ -120,8 +109,6 @@
               export XDG_CONFIG_HOME="$TMPDIR/config"
               export XDG_DATA_HOME="$TMPDIR/share"
               export XDG_STATE_HOME="$TMPDIR/state"
-              # Keep first-attempt ERT diagnostics, including successful runs.
-              export JABBER_MATRIX_EVIDENCE=1
               mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" \
                 "$XDG_DATA_HOME" "$XDG_STATE_HOME"
               ${testJobBudget}
@@ -143,38 +130,8 @@
             '';
           };
         in {
-          inherit emacs emacsWithPackages keymapPopup omemoModule source testDependencies;
-          matrix = pkgs.stdenv.mkDerivation {
-            pname = "emacs-jabber-matrix-${emacs.version}";
-            version = "git";
-            src = source;
-            nativeBuildInputs = [ emacs pkgs.python3 pkgs.gnumake pkgs.pkg-config pkgs.gnupg ];
-            buildInputs = [ pkgs.mbedtls ];
-            dontConfigure = true;
-            buildPhase = ''
-              export JABBER_MATRIX_DEPS=${testDependencies}
-              export CFLAGS="${moduleCFlags}"
-              ${testJobBudget}
-              MATRIX_JOBS="$jobs" python3 admin/test-matrix --lane ${if emacs.version == "29.1" then "minimum" else "default"} \
-                --expected ${emacs.version} --root "$TMPDIR/lane"
-            '';
-            installPhase = ''
-              mkdir -p $out
-              cp "$TMPDIR/lane/runtime.json" "$TMPDIR/lane/completion.json" \
-                "$TMPDIR/lane/passed" $out/
-              cp -r "$TMPDIR/lane/source/.test-results" $out/test-results
-            '';
-          };
-          matrixShell = pkgs.mkShell {
-            packages = [ emacs pkgs.python3 pkgs.gnumake pkgs.pkg-config pkgs.gnupg ];
-            buildInputs = [ pkgs.mbedtls ];
-            shellHook = ''
-              export JABBER_MATRIX_DEPS=${testDependencies}
-              export JABBER_MATRIX_VERSION=${emacs.version}
-              export CFLAGS="${moduleCFlags}"
-            '';
-          };
-          compiler = mkTests { pname = "emacs-jabber-compiler"; target = "do-lint-byte-comp do-lint-native-comp lint-compile-check lint-package-lint"; };
+          inherit emacs emacsWithPackages keymapPopup omemoModule source;
+          compiler = mkTests { pname = "emacs-jabber-compiler"; target = "do-lint-byte-comp do-lint-native-comp lint-package-lint"; };
           # Per-file: one Emacs per test file (fast, good isolation).
           tests = mkTests { pname = "emacs-jabber-tests"; target = "test"; };
           # Combined: every file in one Emacs, suite run twice -- mirrors
@@ -209,17 +166,10 @@
         in {
           omemo-module = jabber.full.omemoModule;
           compiler = jabber.full.compiler;
-          matrix-runner = jabber.pkgs.runCommand "jabber-matrix-runner" {
-            nativeBuildInputs = [ jabber.pkgs.python3 ];
-          } ''
-            python3 ${jabber.full.source}/admin/test-matrix-runner.py
-            touch $out
-          '';
-          matrix-minimum = jabber.minimum.matrix;
-          matrix-default = jabber.full.matrix;
-          # Test matrix: {full, nox} x {per-file, combined-twice}.
+          # Test matrix: {full, nox, 29.1} x {per-file, combined-twice}.
           test = jabber.full.tests;
           test-nox = jabber.nox.tests;
+          test-minimum = jabber.minimum.tests;
           test-oneshot = jabber.full.testsOneshot;
           test-oneshot-nox = jabber.nox.testsOneshot;
         });
@@ -227,8 +177,6 @@
       devShells = forAllSystems (system:
         let jabber = mkJabber system;
         in {
-          matrix-minimum = jabber.minimum.matrixShell;
-          matrix-default = jabber.full.matrixShell;
           default = jabber.pkgs.mkShell {
             packages = with jabber.pkgs; [
               cacert

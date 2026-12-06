@@ -14,7 +14,7 @@ HOME="$work/home" XDG_CACHE_HOME="$work/home/cache" \
 XDG_CONFIG_HOME="$work/home/config" XDG_DATA_HOME="$work/home/data" \
 XDG_STATE_HOME="$work/home/state" TMPDIR="$work/tmp" \
 JABBER_TEST_RECEIPT="$stamp.ert" \
-${EMACS_CMD:-emacs} ${EMACS_OPTS:--Q --batch} -L admin -L lisp -L tests \
+${EMACS_CMD:-emacs} ${EMACS_OPTS:--Q --batch} -L lisp -L tests \
   --eval='(setq jabber-db-path nil load-prefer-newer t)' \
   -l admin/test-file "$@" > "$stamp.log" 2>&1 || status=$?
 printf '%s\n' "$status" > "$stamp"

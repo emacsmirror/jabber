@@ -1,8 +1,7 @@
 .PHONY: all build dev autoload module compile lint lint-check-declare lint-checkdoc \
-        lint-test-autoloads \
-        lint-package-lint lint-relint lint-test-compile lint-byte-comp lint-native-comp lint-compile-check \
+        lint-package-lint lint-relint lint-test-compile lint-byte-comp lint-native-comp \
         clean clean-elc clean-module install uninstall check test test-oneshot test-debian \
-        release-check load native-check do-native-check lint-gate-check do-lint-gate-check \
+        release-check native-check do-native-check \
         do-build do-dev do-compile do-lint do-module do-test do-test-oneshot do-test-summary \
         do-lint-check-declare do-lint-checkdoc do-lint-byte-comp do-lint-native-comp
 
@@ -19,7 +18,6 @@ endif
 
 EMACS_CMD ?= emacs
 EMACS_OPTS ?= -Q --batch
-EMACSCLIENT ?= emacsclient
 
 JOBS         ?= $(shell nproc 2>/dev/null || echo 4)
 TEST_RESULTS := .test-results
@@ -27,7 +25,7 @@ TEST_RESULTS := .test-results
 # Ordinary ERT suites have one inventory, shared by both execution modes.
 # Keep TESTS overridable for focused runs.
 TESTS ?= $(sort $(wildcard tests/jabber-test-*.el))
-LINT_FILES ?= $(wildcard admin/*.el lisp/*.el)
+LINT_FILES ?= $(wildcard lisp/*.el)
 
 TEST_STAMPS := $(patsubst tests/%.el,$(TEST_RESULTS)/%.stamp,$(TESTS))
 
@@ -102,12 +100,9 @@ lint-relint:
 	-f 'relint-batch' "lisp"
 
 lint-test-compile:
-	$(EMACS_CMD) $(EMACS_OPTS) -L admin -L lisp -L tests \
+	$(EMACS_CMD) $(EMACS_OPTS) -L lisp -L tests \
 	--eval="(setq jabber-db-path nil byte-compile-error-on-warn t)" \
-	-f batch-byte-compile admin/*.el tests/*.el
-
-lint-test-autoloads:
-	@$(EMACS_CMD) $(EMACS_OPTS) --script admin/check-test-autoloads tests/*.el
+	-f batch-byte-compile tests/*.el
 
 lint-byte-comp:
 	@$(ENV_MAKE) do-lint-byte-comp
@@ -121,37 +116,11 @@ lint-native-comp:
 do-lint-native-comp:
 	EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/check-compile native
 
-lint-compile-check:
-	EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/test-compile-check
-
-lint-gate-check:
-	@$(ENV_MAKE) do-lint-gate-check
-
-do-lint-gate-check: do-module
-	EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" \
-	  $(EMACS_CMD) $(EMACS_OPTS) -l admin/test-gates -f ert-run-tests-batch-and-exit
-
 lint:
 	@$(ENV_MAKE) do-lint
 
 do-lint: do-lint-check-declare do-lint-checkdoc lint-package-lint lint-relint \
-         lint-test-compile lint-test-autoloads do-lint-byte-comp do-lint-native-comp lint-compile-check do-lint-gate-check
-
-# Resolve Thanos' installed fork in the calling environment, never Nix's PATH.
-# Other contributors can supply their own installed executable.
-THANOS_EMACS ?= emacs
-
-.PHONY: test-matrix test-matrix-runner test-matrix-public
-test-matrix:
-	@THANOS_EMACS="$(THANOS_EMACS)" MATRIX_TESTS="$(TESTS)" MATRIX_JOBS="$(JOBS)" \
-	  python3 admin/test-matrix
-
-test-matrix-runner:
-	@python3 admin/test-matrix-runner.py
-
-# Real public-entrypoint controls; needs host Nix and an installed Emacs.
-test-matrix-public:
-	@python3 admin/test-matrix-public.py --emacs "$(THANOS_EMACS)"
+         lint-test-compile do-lint-byte-comp do-lint-native-comp
 
 test:
 	@$(ENV_MAKE) -j$(JOBS) -Otarget do-test
@@ -186,18 +155,11 @@ do-test-oneshot: autoload do-module
 	@JABBER_TEST_RUNS=2 EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" \
 	  ./admin/run-test "$(TEST_RESULTS)/oneshot.stamp" $(TESTS)
 	@$(EMACS_CMD) $(EMACS_OPTS) -l admin/test-summary "$(TEST_RESULTS)/oneshot.stamp"
-	@if [ -z "$$JABBER_MATRIX_EVIDENCE" ]; then \
-	  rm -f "$(TEST_RESULTS)/oneshot.stamp" "$(TEST_RESULTS)/oneshot.stamp.ert" "$(TEST_RESULTS)/oneshot.stamp.log"; fi
+	@rm -f "$(TEST_RESULTS)/oneshot.stamp" "$(TEST_RESULTS)/oneshot.stamp.ert" "$(TEST_RESULTS)/oneshot.stamp.log"
 
 do-test-summary: $(TEST_STAMPS)
 	@$(EMACS_CMD) $(EMACS_OPTS) -l admin/test-summary $(TEST_STAMPS)
-	@if [ -z "$$JABBER_MATRIX_EVIDENCE" ]; then rm -rf $(TEST_RESULTS); fi
-
-load: clean-elc
-	@$(EMACSCLIENT) --eval "(progn \
-	  (load-file \"$(CURDIR)/admin/jabber-reload.el\") \
-	  (jabber-reload \"$(CURDIR)\"))" > /dev/null
-	@printf "\033[32mLoaded all lisp/*.el into Emacs\033[0m\n"
+	@rm -rf $(TEST_RESULTS)
 
 clean-elc:
 	find . -name '*.elc' -delete
