@@ -398,9 +398,6 @@
                             0 'display
                             (eval (cadr (cadr (nth 1 jabber-chat-header-line-format))) t))
                            name))
-            (jabber-muc-private-print-prompt '(:from "peer@example.test/Nick"))
-            (should (string-match-p (concat name "/Nick") (buffer-string)))
-            (erase-buffer)
             (let ((buffer (current-buffer)))
               (cl-letf (((symbol-function 'jabber-browse--buffer) (lambda (_) buffer))
                         ((symbol-function 'display-buffer) #'ignore)

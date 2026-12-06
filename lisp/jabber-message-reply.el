@@ -36,7 +36,6 @@
 (require 'jabber-disco)
 (require 'jabber-message-thread-protocol)
 (require 'jabber-muc-protocol)
-(require 'jabber-xml)
 
 ;; Chat loads this library before defining its shared composition policy.
 (declare-function jabber-chat--captured-reply-elements

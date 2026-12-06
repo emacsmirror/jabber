@@ -32,14 +32,7 @@ ENTRIES is a flat list of connection/state pairs."
       (puthash (pop entries) (pop entries) table))
     table))
 
-;;; Group 1: State detection
-
-(ert-deftest jabber-test-csi-focused-p-returns-bool ()
-  "Focused-p returns non-nil or nil without error."
-  (should (or (jabber-csi--focused-p)
-              (not (jabber-csi--focused-p)))))
-
-;;; Group 2: Send logic
+;;; Group 1: Send logic
 
 (ert-deftest jabber-test-csi-send-active-when-focused-and-supported ()
   "Sends active element when focused and stream features advertise CSI."

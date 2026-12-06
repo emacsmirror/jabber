@@ -32,7 +32,6 @@
 
 ;; Global reference declarations
 
-(defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
 (defvar jabber-xdata-xmlns)            ; jabber-xml.el
 
 ;; Namespace constants

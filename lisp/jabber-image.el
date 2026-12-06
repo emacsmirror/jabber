@@ -159,19 +159,6 @@ failures use the error symbol `fetch'."
    'silent
    'inhibit-cookies))
 
-(defun jabber-image-fetch (url allowed-types callback &rest cbargs)
-  "Fetch image at URL asynchronously.
-When complete, call CALLBACK with the image object (or nil on
-error) followed by CBARGS.  The image must satisfy
-`jabber-image-max-bytes' and ALLOWED-TYPES per
-`jabber-image-from-data'; it is sized per
-`jabber-image-max-width' and `jabber-image-max-height'."
-  (apply #'jabber-image--fetch-result
-         url allowed-types
-         (lambda (result cb args)
-           (apply cb (plist-get result :image) args))
-         callback cbargs))
-
 (provide 'jabber-image)
 
 ;;; jabber-image.el ends here

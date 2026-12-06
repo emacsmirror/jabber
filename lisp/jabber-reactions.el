@@ -29,7 +29,6 @@
 (require 'cl-lib)
 (require 'ewoc)
 (require 'subr-x)
-(require 'jabber-buffer-registry)
 (require 'jabber-chatbuffer)
 (require 'jabber-db)
 (require 'jabber-disco)

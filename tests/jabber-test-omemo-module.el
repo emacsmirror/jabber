@@ -13,36 +13,7 @@
 ;; with `define-error'.  ERT's :type matching needs the hierarchy.
 (define-error 'jabber-omemo-error "OMEMO error")
 
-;;; Group 1: Module loading
-
-(ert-deftest jabber-test-omemo-module-provides-feature ()
-  "The module provides the `jabber-omemo-core' feature."
-  (should (featurep 'jabber-omemo-core)))
-
-(ert-deftest jabber-test-omemo-module-functions-bound ()
-  "All internal functions are bound after loading."
-  (should (fboundp 'jabber-omemo--setup-store))
-  (should (fboundp 'jabber-omemo--deserialize-store))
-  (should (fboundp 'jabber-omemo--serialize-store))
-  (should (fboundp 'jabber-omemo--get-bundle))
-  (should (fboundp 'jabber-omemo--rotate-signed-pre-key))
-  (should (fboundp 'jabber-omemo--refill-pre-keys))
-  (should (fboundp 'jabber-omemo--encrypt-message))
-  (should (fboundp 'jabber-omemo--decrypt-message))
-  (should (fboundp 'jabber-omemo--make-session))
-  (should (fboundp 'jabber-omemo--initiate-session))
-  (should (fboundp 'jabber-omemo--serialize-session))
-  (should (fboundp 'jabber-omemo--session-remote-identity))
-  (should (fboundp 'jabber-omemo--deserialize-session))
-  (should (fboundp 'jabber-omemo--encrypt-key))
-  (should (fboundp 'jabber-omemo--decrypt-key))
-  (should (fboundp 'jabber-omemo--session-skipped-keys))
-  (should (fboundp 'jabber-omemo--session-set-skipped-keys))
-  (should (fboundp 'jabber-omemo--heartbeat))
-  (should (fboundp 'jabber-omemo--aesgcm-decrypt))
-  (should (fboundp 'jabber-omemo--aesgcm-encrypt)))
-
-;;; Group 2: Store lifecycle
+;;; Group 1: Store lifecycle
 
 (ert-deftest jabber-test-omemo-module-all-byte-values-round-trip ()
   "Native crypto consumes every byte value without UTF-8 conversion."
@@ -212,13 +183,6 @@
     (let ((id-after (plist-get (jabber-omemo--get-bundle ptr)
                                :signed-pre-key-id)))
       (should-not (= id-before id-after)))))
-
-(ert-deftest jabber-test-omemo-module-refill-pre-keys ()
-  "refill-pre-keys does not error on a fresh store."
-  (let* ((blob (jabber-omemo--setup-store))
-         (ptr (jabber-omemo--deserialize-store blob)))
-    (jabber-omemo--refill-pre-keys ptr)
-    (should t)))
 
 (ert-deftest jabber-test-omemo-module-refilled-store-varint-round-trip ()
   "Normal pre-key replacement survives the ID 127/128 size boundary."

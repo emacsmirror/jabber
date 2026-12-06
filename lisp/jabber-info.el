@@ -36,7 +36,6 @@
 ;; Global reference declarations
 
 (defvar jabber-group)                   ; jabber-muc.el
-(defvar jabber-buffer-connection)        ; jabber-chatbuffer.el
 
 (defun jabber-info--connected-resources (bare-jid &optional jc)
   "Return full JIDs for connected resources of BARE-JID on JC."

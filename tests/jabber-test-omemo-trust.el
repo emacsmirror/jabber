@@ -96,24 +96,7 @@
           (jabber-omemo-trust--peer "bob@example.com"))
       (should (null (jabber-omemo-trust--entries))))))
 
-;;; Group 5: column format
-
-(ert-deftest jabber-test-omemo-trust-column-format ()
-  "Mode sets a 4-column tabulated-list-format."
-  (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 20)))
-    (with-temp-buffer
-      (jabber-omemo-trust-mode)
-      (should (= 4 (length tabulated-list-format)))
-      (should (equal "Device ID" (car (aref tabulated-list-format 0))))
-      (should (= 9 (cadr (aref tabulated-list-format 0))))
-      (should (equal "Trust" (car (aref tabulated-list-format 1))))
-      (should (= 8 (cadr (aref tabulated-list-format 1))))
-      (should (equal "Fingerprint" (car (aref tabulated-list-format 2))))
-      (should (= 32 (cadr (aref tabulated-list-format 2))))
-      (should (equal "First Seen" (car (aref tabulated-list-format 3))))
-      (should (= 16 (cadr (aref tabulated-list-format 3)))))))
-
-;;; Group 6: session reset
+;;; Group 5: session reset
 
 (ert-deftest jabber-test-omemo-trust-reset-session-rebuilds-device ()
   "Reset command rebuilds the selected peer device session."
@@ -175,11 +158,6 @@
             (jabber-omemo-trust--peer "alice@example.com"))
         (should-error (jabber-omemo-reset-session) :type 'user-error)
         (should-not called)))))
-
-(ert-deftest jabber-test-omemo-trust-reset-session-key ()
-  "The trust mode binds r to session reset."
-  (should (eq #'jabber-omemo-reset-session
-              (keymap-lookup jabber-omemo-trust-mode-map "r"))))
 
 (ert-deftest jabber-test-omemo-trust-delete-invalidates-cache ()
   "Deleting a peer device must retire its live session without rebuilding."

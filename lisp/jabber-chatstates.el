@@ -33,7 +33,6 @@
 (require 'jabber-buffer-registry)
 (require 'jabber-util)
 (require 'ewoc)
-(require 'jabber-core)
 (require 'jabber-chat)
 (require 'jabber-chatbuffer)
 (require 'jabber-disco)
@@ -44,7 +43,6 @@
 (require 'jabber-xml)
 
 
-(defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
 (defvar jabber-chatting-with)           ; jabber-chat.el
 
 (defgroup jabber-chatstates nil
@@ -161,11 +159,6 @@ It can be sent and cancelled several times.")
   (setq jabber-chatstates--muc-composers
         (jabber-chatstates--muc-remove-composer
          jabber-chatstates--muc-composers nick)))
-
-(defun jabber-chatstates--muc-clear-nick (nick)
-  "Remove MUC NICK from the current buffer's typing indicator."
-  (jabber-chatstates--muc-remove-nick nick)
-  (jabber-chatstates--update-muc-ewoc))
 
 (defun jabber-chatstates--clear-typing ()
   "Remove the typing indicator ewoc node if present."

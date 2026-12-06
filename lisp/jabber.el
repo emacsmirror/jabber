@@ -40,9 +40,6 @@
 
 ;;; Code:
 
-(require 'cl-lib)
-(require 'goto-addr)
-
 ;; These are variables shared with more than one section. For
 ;; instance, `jabber-process-buffer' is used in jabber-core.el but also in
 ;; jabber-conn.el.
@@ -54,10 +51,6 @@
 ;; This was originally defined in jabber-core.el
 (defvar jabber-process-buffer " *-jabber-process-*"
   "The name of the process buffer.")
-
-;; Shared between jabber-core.el and jabber-alert.el
-
-(defvar jabber-xml-data)
 
 (defcustom jabber-debug-keep-process-buffers nil
   "If nil, kill process buffers when the process dies.

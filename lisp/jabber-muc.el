@@ -328,10 +328,6 @@ Adapt the result to BACKGROUND."
          (variation (/ (aref hash 3) 255.0)))
     (list hue display-hue saturation variation)))
 
-(defun jabber-muc--nick-hue (nickname)
-  "Return the XEP-0392 hue angle for NICKNAME."
-  (car (jabber-muc--nick-color-components nickname)))
-
 (defun jabber-muc--default-background ()
   "Return the current default face background."
   (let ((background (face-background 'default nil t)))
@@ -507,14 +503,10 @@ The format is that of `mode-line-format' and `header-line-format'."
 (defvar jabber-alert-muc-function)      ; jabber-alert.el
 (defvar jabber-body-printers)           ; jabber-chat.el
 (defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
-(defvar jabber-chat-delayed-time-format) ; jabber-chat.el
-(defvar jabber-chat-delayed-time-format) ; jabber-chat.el
 (defvar jabber-chat-encryption)         ; jabber-chatbuffer.el
-(defvar jabber-chat-send-hooks)         ; jabber-chat.el
 (defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
 (defvar jabber-chat--backlog-generation) ; jabber-chatbuffer.el
 (defvar jabber-chat-printers)           ; jabber-chat.el
-(defvar jabber-chat-time-format)        ; jabber-chat.el
 
 (defvar jabber-post-disconnect-hook)   ; jabber-core.el
 (defvar jabber-send-function)           ; jabber-console.el
@@ -671,20 +663,19 @@ JC is the Jabber connection."
     (setq header-line-format jabber-muc-private-header-line-format)
 
     (setq-local jabber-chat-earliest-backlog nil)
-    (when (null jabber-chat-earliest-backlog)
-      (let ((backlog-entries
-             (jabber-db-backlog
-              (jabber-connection-bare-jid jc)
-              group nil nil nickname nil t)))
-        (if (null backlog-entries)
-            (setq jabber-chat-earliest-backlog (float-time))
-          (setq jabber-chat-earliest-backlog
-                (float-time (plist-get (car (last backlog-entries)) :timestamp)))
-          (cl-incf jabber-chat--backlog-generation)
-          (jabber-chat--insert-backlog-chunked
-           (current-buffer) backlog-entries
-           #'jabber-chat-display-buffer-images
-           jabber-chat--backlog-generation))))
+    (let ((backlog-entries
+           (jabber-db-backlog
+            (jabber-connection-bare-jid jc)
+            group nil nil nickname nil t)))
+      (if (null backlog-entries)
+          (setq jabber-chat-earliest-backlog (float-time))
+        (setq jabber-chat-earliest-backlog
+              (float-time (plist-get (car (last backlog-entries)) :timestamp)))
+        (cl-incf jabber-chat--backlog-generation)
+        (jabber-chat--insert-backlog-chunked
+         (current-buffer) backlog-entries
+         #'jabber-chat-display-buffer-images
+         jabber-chat--backlog-generation)))
 
     (current-buffer)))
 
@@ -2366,20 +2357,6 @@ When DONT-PRINT-NICK-P is non-nil, omit the nickname."
 	   (if dont-print-nick-p "" nick)
 	   face))
       (jabber-muc-system-prompt))))
-
-(defun jabber-muc-private-print-prompt (msg)
-  "Print prompt for private MUC message plist MSG."
-  (let* ((from (plist-get msg :from))
-	 (timestamp (plist-get msg :timestamp))
-	 (delayed (plist-get msg :delayed))
-	 (nick (jabber-jid-resource from))
-	 (group (jabber-jid-user from))
-	 (group-name (or (jabber-jid-rostername group jabber-buffer-connection)
-			 (jabber-jid-username group))))
-    (jabber-chat--insert-prompt
-     (jabber-chat--format-time timestamp delayed)
-     (concat group-name "/" nick)
-     '((:weight semi-bold) jabber-chat-nick-foreign-plaintext))))
 
 (defun jabber-muc-system-prompt (&rest _ignore)
   "Print system prompt for MUC."

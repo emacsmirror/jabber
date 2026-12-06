@@ -139,7 +139,6 @@ problems."
 (defvar jabber-silent-mode)             ; jabber.el
 (defvar jabber-account-list)            ; jabber.el
 (defvar jabber-default-resource)        ; jabber.el
-(defvar jabber-xml-data)                ; jabber.el
 (defvar jabber-default-connection-type) ; jabber-conn.el
 (defvar jabber-connect-methods)         ; jabber-conn.el
 

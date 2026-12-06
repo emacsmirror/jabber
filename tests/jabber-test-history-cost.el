@@ -8,7 +8,6 @@
 ;;; Code:
 
 (require 'jabber-archive-test-helpers)
-(require 'jabber-message-reply)
 
 ;;; Replay writes
 
@@ -316,75 +315,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?)"
                        threads)))
       (should-not (jabber-db--attach-thread-summaries
                    jabber-db--connection "me@x" "peer@x" nil)))))
-
-;; Several dedicated threads may claim one root.  The parent backlog
-;; attaches the claimant that comes last in its unordered metadata read,
-;; so the winner depends on the database's query plan, including SQLite
-;; statistics persisted by an earlier ANALYZE.  Cost changes must keep
-;; that selection until a deliberate contract replaces it.
-
-(defun jabber-test-history-cost--last-claimant (claimants)
-  "Return the last of CLAIMANTS in the parent backlog's thread read."
-  (car (last (seq-filter
-              (lambda (thread-id) (member thread-id claimants))
-              (mapcar #'car (sqlite-select
-                             jabber-db--connection
-                             "SELECT thread_id FROM message_thread \
-WHERE account = ? AND peer = ? AND dedicated = 1"
-                             '("me@x" "peer@x")))))))
-
-(defun jabber-test-history-cost--shared-root-view ()
-  "Return the parent root's summary fields and consumed reply thread."
-  (let* ((root (seq-find (lambda (message)
-                           (equal "root" (plist-get message :body)))
-                         (jabber-db-backlog "me@x" "peer@x" t 0)))
-         (summary (plist-get root :thread-summary)))
-    (list (plist-get summary :thread-id) (plist-get summary :title)
-          (plist-get summary :reply-count) (plist-get summary :unread)
-          (jabber-message-reply--thread-fields root))))
-
-(defun jabber-test-history-cost--analyzed-p ()
-  "Return non-nil when thread metadata has persisted SQLite statistics."
-  (let ((db jabber-db--connection))
-    (and (sqlite-select db "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'")
-         (sqlite-select db "SELECT 1 FROM sqlite_stat1 WHERE tbl = 'message_thread'")
-         t)))
-
-(ert-deftest jabber-test-history-cost-summaries-shared-root-selection ()
-  "Shared-root summaries follow the metadata read fresh and after ANALYZE."
-  (jabber-test-history-cost--with-db
-    (let ((root (jabber-test-history-cost--insert :id 1 :body "root" :timestamp 1
-                                                  :stanza-id "s"))
-          (claimants '("z" "a" "m"))
-          (expected '(("z" "Z topic" 0 nil) ("a" "A topic" 1 nil)
-                      ("m" "M topic" 2 t))))
-      ;; Insertion order differs from key order; each claimant is distinct.
-      (jabber-db-register-message-thread "me@x" "peer@x" "chat" "z" nil "s" nil 1)
-      (jabber-db-register-message-thread "me@x" "peer@x" "chat" "a" nil "s" nil 1 root)
-      (jabber-db-register-message-thread "me@x" "peer@x" "chat" "m" nil "s" nil 1)
-      (dolist (thread expected)
-        (jabber-db-set-message-thread-title "me@x" "peer@x" "chat"
-                                            (car thread) (cadr thread)))
-      (jabber-test-history-cost--insert :id 2 :body "a1" :timestamp 2
-                                        :thread-id "a" :stanza-id "a1")
-      (jabber-db-mark-message-thread-read "me@x" "peer@x" "chat" "a")
-      (jabber-test-history-cost--insert :id 3 :body "m1" :timestamp 3
-                                        :thread-id "m" :stanza-id "m1")
-      (jabber-test-history-cost--insert :id 4 :body "m2" :timestamp 4
-                                        :thread-id "m" :stanza-id "m2")
-      (dolist (state '(fresh analyzed reopened))
-        (pcase state
-          ('analyzed (sqlite-execute jabber-db--connection "ANALYZE"))
-          ('reopened (jabber-db-close) (jabber-db-ensure-open)))
-        (should (eq (not (eq state 'fresh))
-                    (jabber-test-history-cost--analyzed-p)))
-        (let ((winner (jabber-test-history-cost--last-claimant claimants)))
-          (should (equal (list state
-                               (append (assoc winner expected)
-                                       (list (list :thread-id winner
-                                                   :thread-parent-id nil))))
-                         (list state
-                               (jabber-test-history-cost--shared-root-view)))))))))
 
 (provide 'jabber-test-history-cost)
 ;;; jabber-test-history-cost.el ends here

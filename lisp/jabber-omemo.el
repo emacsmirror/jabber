@@ -75,19 +75,14 @@ rotation, so in-flight pre-key messages still decrypt."
 (defvar jabber-post-connect-hooks)
 (defvar jabber-pre-disconnect-hook)
 (defvar jabber-pubsub-node-handlers)
-(defvar jabber-chat-send-hooks)
 (defvar jabber-chat-ewoc)
 (defvar jabber-chatting-with)
 (defvar jabber-chat-encryption)
 (defvar jabber-chat-printers)
 (defvar jabber-chat--decrypt-consumed-p)
 (defvar jabber-group)
-(defvar jabber-muc-participants)
 (defvar jabber-httpupload-pre-upload-transform)
 (defvar jabber-httpupload-send-url-function)
-(defvar jabber-message-reply--id)       ; jabber-message-reply.el
-(defvar jabber-message-reply--jid)      ; jabber-message-reply.el
-(defvar jabber-message-reply--fallback-text) ; jabber-message-reply.el
 (defvar jabber-message-reply--thread)   ; jabber-message-reply.el
 (defvar jabber-muc--rooms-before-disconnect) ; jabber-muc requires jabber-core.
 (defvar jabber-message-thread-id)       ; jabber-message-thread.el
@@ -141,7 +136,6 @@ Signal a `user-error' otherwise."
 (declare-function jabber-omemo--encrypt-key "jabber-omemo-core" t t)
 (declare-function jabber-omemo--decrypt-key "jabber-omemo-core" t t)
 (declare-function jabber-omemo--session-remote-identity "jabber-omemo-core" t t)
-(declare-function jabber-omemo--session-skipped-keys "jabber-omemo-core" t t)
 (declare-function jabber-omemo--session-set-skipped-keys "jabber-omemo-core" t t)
 (declare-function jabber-omemo--heartbeat "jabber-omemo-core" t t)
 (declare-function jabber-omemo--aesgcm-decrypt "jabber-omemo-core" t t)

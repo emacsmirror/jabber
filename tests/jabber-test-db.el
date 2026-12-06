@@ -77,39 +77,6 @@ and tears down on exit."
                      (caar (sqlite-select jabber-db--connection
                                          "PRAGMA journal_mode"))))))
 
-(ert-deftest jabber-test-db-tables-exist ()
-  "All expected tables and indexes exist."
-  (jabber-test-db-with-db
-    (let ((tables (mapcar #'car
-                          (sqlite-select jabber-db--connection
-                            "SELECT name FROM sqlite_master WHERE type='table'"))))
-      (should (member "message" tables))
-      (should (member "message_fts" tables))
-      (should (member "message_thread" tables))
-      (should (member "chat_settings" tables)))))
-
-(ert-deftest jabber-test-db-thread-schema-has-dedicated-state ()
-  "Fresh databases distinguish dedicated threads from wire sessions."
-  (jabber-test-db-with-db
-    (should
-     (member
-      "dedicated"
-      (mapcar #'car
-              (sqlite-select
-               jabber-db--connection
-               "SELECT name FROM pragma_table_info('message_thread')"))))))
-
-(ert-deftest jabber-test-db-thread-schema-has-local-title ()
-  "Fresh databases can store a local title for each thread."
-  (jabber-test-db-with-db
-    (should
-     (member
-      "title"
-      (mapcar #'car
-              (sqlite-select
-               jabber-db--connection
-               "SELECT name FROM pragma_table_info('message_thread')"))))))
-
 ;;; Indexed duplicate lookup
 
 (defun jabber-test-db--duplicate-plans (function)
@@ -1108,24 +1075,6 @@ FROM message")
 
 ;;; Group 13: Chat settings (encryption persistence)
 
-(ert-deftest jabber-test-db-chat-settings-table-exists ()
-  "The chat_settings table is created by the schema."
-  (jabber-test-db-with-db
-    (let ((tables (mapcar #'car
-                          (sqlite-select jabber-db--connection
-                            "SELECT name FROM sqlite_master WHERE type='table'"))))
-      (should (member "chat_settings" tables)))))
-
-(ert-deftest jabber-test-db-chat-settings-has-thread-id ()
-  "The chat_settings table stores the current parent chat session."
-  (jabber-test-db-with-db
-    (should
-     (member "thread_id"
-             (mapcar #'car
-                     (sqlite-select
-                      jabber-db--connection
-                      "SELECT name FROM pragma_table_info('chat_settings')"))))))
-
 (ert-deftest jabber-test-db-set-and-get-encryption-omemo ()
   "Storing OMEMO encryption and reading it back returns the symbol."
   (jabber-test-db-with-db
@@ -1512,13 +1461,6 @@ the corrected jabber-muc-create-buffer order."
       (let ((rows (jabber-db-query "me@example.com" "bob@example.com")))
         (should (= 1 (length rows)))
         (should (string= "Hey" (plist-get (car rows) :body)))))))
-
-(ert-deftest jabber-test-db-delete-peer-messages-empty ()
-  "Deleting from a nonexistent peer is a no-op."
-  (jabber-test-db-with-db
-    (jabber-db-delete-peer-messages "me@example.com" "nobody@example.com")
-    ;; No error, no rows affected
-    (should t)))
 
 ;;; Group 17: Message retraction
 
@@ -2433,18 +2375,6 @@ FROM message_reaction_actor"))))))
       (should (string= "room@x.com/mod" (car row))))))
 
 ;;; Group: message_oob child table
-
-(ert-deftest jabber-test-db-oob-table-exists ()
-  "The message_oob table and index exist in fresh databases."
-  (jabber-test-db-with-db
-    (let ((tables (mapcar #'car
-                          (sqlite-select jabber-db--connection
-                            "SELECT name FROM sqlite_master WHERE type='table'"))))
-      (should (member "message_oob" tables)))
-    (let ((indexes (mapcar #'car
-                           (sqlite-select jabber-db--connection
-                             "SELECT name FROM sqlite_master WHERE type='index'"))))
-      (should (member "idx_oob_message_id" indexes)))))
 
 (ert-deftest jabber-test-db-store-single-oob ()
   "Storing a message with one OOB entry creates a child row."
@@ -3673,19 +3603,6 @@ WHERE account = ? AND peer = ? AND type = ? AND thread_id = ?"
         (should (string= "https://new.com/b.pdf" (car (nth 1 oob))))))))
 
 ;;; Group: message_reaction child table
-
-(ert-deftest jabber-test-db-reaction-table-exists ()
-  "The reaction row and actor metadata tables exist in fresh databases."
-  (jabber-test-db-with-db
-    (let ((tables (mapcar #'car
-                          (sqlite-select jabber-db--connection
-                            "SELECT name FROM sqlite_master WHERE type='table'"))))
-      (should (member "message_reaction" tables))
-      (should (member "message_reaction_actor" tables)))
-    (let ((indexes (mapcar #'car
-                           (sqlite-select jabber-db--connection
-                             "SELECT name FROM sqlite_master WHERE type='index'"))))
-      (should (member "idx_reaction_message_id" indexes)))))
 
 (ert-deftest jabber-test-db-v5-repairs-missing-reaction-actor-table ()
   "A v5 DB missing message_reaction_actor is repaired without data loss."

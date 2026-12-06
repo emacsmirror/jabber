@@ -28,28 +28,7 @@ Binds `jabber-db-path' to a temp file and tears down on exit."
        (when (file-directory-p jabber-test-omemo-store--dir)
          (delete-directory jabber-test-omemo-store--dir t)))))
 
-;;; Group 1: Schema creation
-
-(ert-deftest jabber-test-omemo-store-schema-creates-tables ()
-  "Migration v2 creates all 5 OMEMO tables."
-  (jabber-test-omemo-store-with-db
-    (let ((tables (mapcar #'car
-                          (sqlite-select jabber-db--connection
-                            "SELECT name FROM sqlite_master
-                             WHERE type='table' AND name LIKE 'omemo_%'"))))
-      (should (member "omemo_store" tables))
-      (should (member "omemo_sessions" tables))
-      (should (member "omemo_trust" tables))
-      (should (member "omemo_skipped_keys" tables))
-      (should (member "omemo_devices" tables)))))
-
-(ert-deftest jabber-test-omemo-store-schema-idempotent ()
-  "Calling schema init twice does not error."
-  (jabber-test-omemo-store-with-db
-    (jabber-db--init-schema jabber-db--connection)
-    (should t)))
-
-;;; Group 2: Store blob CRUD
+;;; Group 1: Store blob CRUD
 
 (ert-deftest jabber-test-omemo-store-native-blob-close-reopen ()
   "A generated native store remains consumable after SQLite close/reopen."

@@ -126,13 +126,6 @@ server might subsequently assign us a different JID at resource
 binding."
   (plist-get (fsm-get-state-data jc) :original-jid))
 
-(defun jabber-find-connection (bare-jid)
-  "Find the connection to the account named by BARE-JID.
-Return nil if none found."
-  (cl-dolist (jc jabber-connections)
-    (when (string= bare-jid (jabber-connection-bare-jid jc))
-      (cl-return jc))))
-
 (defun jabber-connection-active-p (jc)
   "Return non-nil when JC has an established XMPP session."
   (and (memq jc jabber-connections)

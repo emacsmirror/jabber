@@ -28,11 +28,8 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'jabber-buffer-registry)
 (require 'jabber-presence-display)
 (require 'jabber-util)
-(require 'jabber-xml)
-(require 'jabber-muc-protocol)
 (require 'jabber-muc-state)
 
 (declare-function jabber-chat--buffer-peer-p "jabber-chat"
@@ -251,7 +248,6 @@ files."
 
 ;; Global reference declarations
 
-(defvar jabber-xml-data)                ; jabber.el
 (defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
 (defvar jabber-chatting-with)           ; jabber-chatbuffer.el
 (defvar jabber-group)                   ; jabber-chatbuffer.el

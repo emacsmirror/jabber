@@ -20,7 +20,6 @@
 ;;; Code:
 
 (require 'dom)
-(require 'json)
 (require 'seq)
 (require 'subr-x)
 (require 'url-expand)

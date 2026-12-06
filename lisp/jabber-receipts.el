@@ -31,7 +31,6 @@
 
 (require 'jabber-xml)
 (require 'jabber-util)
-(require 'jabber-core)
 (require 'jabber-chat)
 (require 'jabber-muc)
 (require 'jabber-db)

@@ -25,14 +25,11 @@
 
 ;;; Code:
 
-(require 'cl-lib)
 (require 'jabber-disco)
-(require 'jabber-core)
 (require 'jabber-chat)
 (require 'jabber-muc)
 (require 'subr-x)
 (require 'ewoc)
-(defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
 (defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
 (defvar jabber-chatting-with)           ; jabber-chat.el
 (defvar jabber-point-insert)            ; jabber-console.el

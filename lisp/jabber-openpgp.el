@@ -44,12 +44,7 @@
 
 (defvar jabber-chatting-with)           ; jabber-chat.el
 (defvar jabber-group)                   ; jabber-muc.el
-(defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
-(defvar jabber-chat-send-hooks)         ; jabber-chat.el
-(defvar jabber-chat-printers)           ; jabber-chat.el
 (defvar jabber-muc-participants)        ; jabber-muc.el
-(defvar jabber-chat-encryption)         ; jabber-chatbuffer.el
-(defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
 
 ;;; Constants
 

@@ -67,7 +67,6 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'jabber-core)
 (require 'jabber-iq)
 (require 'jabber-avatar)
 (require 'jabber-image)
@@ -91,9 +90,6 @@
 (defun jabber-vcard-parse (vcard)
   "Parse the vCard XML structure given in VCARD.
 The top node should be the `vCard' node."
-  ;; Hm... stpeter has a <query/> as top node...
-  ;;(unless (eq (jabber-xml-node-name vcard) 'vCard)
-  ;;  (error "Invalid vCard"))
   (let (result)
     (dolist (verbatim-node '(FN NICKNAME BDAY JABBERID MAILER TZ
 				TITLE ROLE NOTE PRODID REV SORT-STRING

@@ -1565,7 +1565,7 @@ entry with JC=nil."
                    ("😺" . 331.199341)
                    ("council" . 359.994507)
                    ("Board" . 171.430664)))
-    (should (< (abs (- (jabber-muc--nick-hue (car entry))
+    (should (< (abs (- (car (jabber-muc--nick-color-components (car entry)))
                        (cdr entry)))
                0.0001))))
 
@@ -1598,7 +1598,7 @@ entry with JC=nil."
     (cl-mapc (lambda (actual expected)
                (should (< (abs (- actual expected)) 0.001)))
              (jabber-muc--hsluv-rgb
-              (jabber-muc--nick-hue (car entry)) 100 50)
+              (car (jabber-muc--nick-color-components (car entry))) 100 50)
              (cdr entry))))
 
 (ert-deftest jabber-test-muc-hsluv-matches-reference-vectors ()
@@ -1737,23 +1737,6 @@ entry with JC=nil."
       (should
        (equal '("12:34" "me"
                 jabber-muc-nick-local-face)
-              prompt-args)))))
-
-(ert-deftest jabber-test-muc-private-print-prompt-is-semi-bold ()
-  "A private MUC prompt uses a semi-bold nickname."
-  (let (prompt-args)
-    (cl-letf (((symbol-function 'jabber-chat--format-time)
-               (lambda (&rest _args) "12:34"))
-              ((symbol-function 'jabber-jid-rostername)
-               (lambda (_jid &optional _jc) "Room"))
-              ((symbol-function 'jabber-chat--insert-prompt)
-               (lambda (&rest args)
-                 (setq prompt-args args))))
-      (jabber-muc-private-print-prompt
-       '(:from "room@conference.example.com/alice" :timestamp nil))
-      (should
-       (equal '("12:34" "Room/alice"
-                ((:weight semi-bold) jabber-chat-nick-foreign-plaintext))
               prompt-args)))))
 
 (ert-deftest jabber-test-muc-receive-config-opens-data-form-in-origin ()

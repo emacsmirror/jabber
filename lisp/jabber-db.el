@@ -971,10 +971,6 @@ SELECT identities, features FROM caps_cache
   "Return valid XEP-0201 thread metadata from XML-DATA, or nil."
   (jabber-message-thread-protocol-fields xml-data))
 
-(defun jabber-db--reply-fallback-range (xml-data)
-  "Return shared reply metadata from XML-DATA."
-  (jabber-xml-reply-fallback-range xml-data))
-
 (defun jabber-db--fallback-range-cols (range)
   "Encode RANGE for storage as a (START . END) cons of column values.
 RANGE is nil, `all', or a (START END) list; `all' is stored
@@ -1420,22 +1416,6 @@ Return the canonical message row ID."
          'jabber-db-message-thread-stored-functions
          account peer type thread-id stored-timestamp))
       message-id))))
-
-(defun jabber-db-prune-empty-message-threads (account peer)
-  "Delete thread metadata without a surviving message for ACCOUNT and PEER."
-  (when-let* ((db (jabber-db-ensure-open)))
-    (sqlite-execute
-     db
-     "DELETE FROM message_thread AS mt \
-WHERE mt.account = ? AND mt.peer = ? AND NOT EXISTS ( \
-SELECT 1 FROM message AS m WHERE m.account = mt.account AND m.peer = mt.peer \
-AND m.type = mt.type AND (m.thread_id = mt.thread_id \
-OR (mt.root_message_id IS NOT NULL AND m.id = mt.root_message_id) \
-OR (mt.type = 'groupchat' AND mt.root_server_id IS NOT NULL \
-AND m.server_id = mt.root_server_id) \
-OR (mt.type != 'groupchat' AND mt.root_stanza_id IS NOT NULL \
-AND m.stanza_id = mt.root_stanza_id)))"
-     (list account peer))))
 
 ;;; Receipt updates
 
@@ -2371,26 +2351,6 @@ Returns a unix epoch integer, or nil if no messages exist."
            "SELECT MAX(timestamp) FROM message \
 WHERE account = ? AND peer = ?"
            (list account peer)))))
-
-(defun jabber-db-last-server-id (account &optional peer)
-  "Return the most recent server_id for ACCOUNT, or nil.
-This is the XEP-0359 stanza-id assigned by the server, used as
-the sync point for MAM catch-up queries.
-When PEER is non-nil, scope to messages with that peer (for MUC MAM)."
-  (when-let* ((db (jabber-db-ensure-open)))
-    (if peer
-        (caar (sqlite-select
-               db
-               "SELECT server_id FROM message \
-WHERE account = ? AND peer = ? AND server_id IS NOT NULL \
-ORDER BY id DESC LIMIT 1"
-               (list account peer)))
-      (caar (sqlite-select
-             db
-             "SELECT server_id FROM message \
-WHERE account = ? AND server_id IS NOT NULL \
-ORDER BY id DESC LIMIT 1"
-             (list account))))))
 
 ;;; Message chain handlers
 

@@ -43,15 +43,9 @@
 (require 'jabber-disco)
 (require 'jabber-openpgp)
 
-(eval-when-compile (require 'cl-lib))
-
 (defvar jabber-chatting-with)           ; jabber-chat.el
 (defvar jabber-group)                   ; jabber-muc.el
-(defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
-(defvar jabber-chat-send-hooks)         ; jabber-chat.el
-(defvar jabber-chat-printers)           ; jabber-chat.el
 (defvar jabber-muc-participants)        ; jabber-muc.el
-(defvar jabber-buffer-connection)       ; jabber-chatbuffer.el
 (defvar jabber-presence-element-functions) ; jabber-presence.el
 (defvar jabber-current-status)        ; jabber.el
 
@@ -141,7 +135,6 @@ Added to `jabber-presence-element-functions'.
 Signs the current status text (or empty string) with our GPG key.
 Caches the result and guards against re-entrant GPG calls."
   (when jabber-openpgp-legacy-sign-presence
-    (require 'jabber-openpgp)
     (when-let* ((key (jabber-openpgp--our-key-safe jc)))
       (let ((status (or (bound-and-true-p jabber-current-status) "")))
         (cond
@@ -232,7 +225,6 @@ Must be called from a chat buffer with `jabber-chatting-with' set.
 EXTRA-ELEMENTS are spliced into the stanza outside the encryption
 envelope.  SUCCESS-CALLBACK and FAILURE-CALLBACK report actual
 transport handoff or failure, not Stream Management queue admission."
-  (require 'jabber-openpgp)
   (let* ((recipient (jabber-jid-user jabber-chatting-with))
          (key (jabber-openpgp--recipient-key recipient))
          (our-key (jabber-openpgp--our-key jc)))
@@ -286,7 +278,6 @@ Must be called from a MUC buffer with `jabber-group' set.
 EXTRA-ELEMENTS are spliced into the stanza outside the encryption
 envelope.  SUCCESS-CALLBACK and FAILURE-CALLBACK report actual
 transport handoff or failure, not Stream Management queue admission."
-  (require 'jabber-openpgp)
   (let* ((group jabber-group)
          (recipient-jids (jabber-openpgp-legacy--muc-participant-jids group)))
     (when (null recipient-jids)

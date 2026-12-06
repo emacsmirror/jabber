@@ -88,18 +88,6 @@ Trailing newlines are always removed, regardless of this variable."
   '((t :inherit shadow :slant italic))
   "Face for displaying offline users.")
 
-(defface jabber-roster-groupchat
-  '((t :inherit font-lock-type-face))
-  "Face for groupchat room names in the roster buffer.")
-
-(defface jabber-roster-groupchat-nick
-  '((t :inherit shadow))
-  "Face for the user's nickname in groupchat roster entries.")
-
-(defface jabber-roster-unread
-  '((t :inherit font-lock-warning-face :weight bold))
-  "Face for roster entries with unread messages.")
-
 (defvar jabber-roster-debug nil
   "Debug roster operations.")
 

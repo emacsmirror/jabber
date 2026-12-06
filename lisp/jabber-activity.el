@@ -30,7 +30,6 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'fsm)
 (require 'seq)
 (require 'jabber-core)
 (require 'jabber-util)

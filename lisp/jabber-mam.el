@@ -744,13 +744,6 @@ Retry a stale forward cursor once without that cursor, preserving filters."
 
 ;;; Post-connect catch-up
 
-(defun jabber-mam--initial-start ()
-  "Return the configured initial catch-up timestamp, or nil."
-  (when jabber-mam-catch-up-days
-    (format-time-string
-     "%Y-%m-%dT%H:%M:%SZ"
-     (time-subtract (current-time) (* jabber-mam-catch-up-days 86400)) t)))
-
 (defun jabber-mam--catch-up (jc)
   "Sync missed messages for JC via MAM."
   (let* ((account (jabber-connection-bare-jid jc))

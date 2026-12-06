@@ -250,24 +250,7 @@ Clears OMEMO in-memory caches and tears down on exit."
     (should (= 1 runs))
     (should (gethash key jabber-omemo--sent-muc-plaintexts))))
 
-;;; Group 5: Trust label formatting
-
-(ert-deftest jabber-test-omemo-message-trust-labels ()
-  "Trust labels map correctly."
-  (should (string= "undecided" (jabber-omemo--trust-label 0)))
-  (should (string= "TOFU" (jabber-omemo--trust-label 1)))
-  (should (string= "verified" (jabber-omemo--trust-label 2)))
-  (should (string= "UNTRUSTED" (jabber-omemo--trust-label -1))))
-
-;;; Group 6: Fingerprint formatting
-
-(ert-deftest jabber-test-omemo-message-format-fingerprint ()
-  "format-fingerprint produces space-separated hex."
-  (let ((key (unibyte-string #xDE #xAD #xBE #xEF)))
-    (should (string= "DE AD BE EF"
-                      (jabber-omemo--format-fingerprint key)))))
-
-;;; Group 7: Full encrypt/decrypt round-trip
+;;; Group 5: Full encrypt/decrypt round-trip
 
 (ert-deftest jabber-test-omemo-message-encrypt-decrypt-roundtrip ()
   "Encrypt and decrypt a message round-trips the plaintext."

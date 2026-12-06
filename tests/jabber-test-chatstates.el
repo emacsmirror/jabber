@@ -600,33 +600,6 @@ nil after the first message, breaking subsequent composing detection."
                      '((:muc-notice "joined")
                        (:typing "alice, bob are typing...")))))))
 
-(ert-deftest jabber-test-chatstates-muc-clear-nick-deletes-typing-node ()
-  "Clearing the last MUC composer deletes the typing node."
-  (with-temp-buffer
-    (let* ((jabber-chat-ewoc (ewoc-create #'ignore))
-           (node (ewoc-enter-last jabber-chat-ewoc
-                                  '(:typing "alice is typing..."))))
-      (setq-local jabber-chatstates--muc-composers '("alice"))
-      (setq-local jabber-chatstates--ewoc-node node)
-      (jabber-chatstates--muc-clear-nick "alice")
-      (should-not jabber-chatstates--muc-composers)
-      (should-not jabber-chatstates--ewoc-node)
-      (should-not (jabber-test-chatstates--ewoc-data)))))
-
-(ert-deftest jabber-test-chatstates-muc-clear-nick-reinserts-typing-node ()
-  "Clearing one MUC composer reinserts the node for remaining composers."
-  (with-temp-buffer
-    (let* ((jabber-chat-ewoc (ewoc-create #'ignore))
-           (old-node (ewoc-enter-last jabber-chat-ewoc
-                                      '(:typing "alice, bob are typing..."))))
-      (setq-local jabber-chatstates--muc-composers '("alice" "bob"))
-      (setq-local jabber-chatstates--ewoc-node old-node)
-      (jabber-chatstates--muc-clear-nick "alice")
-      (should (equal jabber-chatstates--muc-composers '("bob")))
-      (should-not (eq jabber-chatstates--ewoc-node old-node))
-      (should (equal (jabber-test-chatstates--ewoc-data)
-                     '((:typing "bob is typing...")))))))
-
 (ert-deftest jabber-test-chatstates-groupchat-message-keeps-typing-at-bottom ()
   "Plain groupchat message cleanup moves remaining typing below the message."
   (with-temp-buffer

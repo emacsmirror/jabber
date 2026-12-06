@@ -35,7 +35,6 @@
 (require 'jabber-input)
 (require 'jabber-message-thread-protocol)
 (require 'jabber-util)
-(require 'jabber-xml)
 
 ;; Chat loads this library before defining its shared composition policy.
 (declare-function jabber-chat--captured-reply-elements
@@ -44,7 +43,6 @@
 
 (defvar jabber-chat-earliest-backlog)
 (defvar jabber-chat-ewoc)
-(defvar jabber-chat-encryption)
 (defvar jabber-chat-header-line-format-override)
 (defvar jabber-chat-send-hooks)
 (defvar jabber-chat--send-hook-stanza)

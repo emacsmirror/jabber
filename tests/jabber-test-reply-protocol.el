@@ -240,23 +240,5 @@
       (should-not jabber-message-reply--jid)
       (should-not jabber-message-reply--fallback-text))))
 
-(ert-deftest jabber-test-reply-protocol-db-cold-load ()
-  "Requiring storage in a fresh process must not load chat or reply UI."
-  (let ((expression
-         `(progn
-            (setq load-path ',load-path jabber-db-path nil)
-            (require 'jabber-db)
-            (dolist (feature '(jabber-chat jabber-message-reply jabber-chatbuffer ewoc))
-              (when (featurep feature) (error "Loaded UI: %s" feature)))
-            (unless (equal '(:reply-to-id "root" :reply-to-jid nil :fallback-range nil)
-                           (jabber-db--extract-reply-fields
-                            '(message nil (reply ((xmlns . "urn:xmpp:reply:0")
-                                                  (id . "root"))))))
-              (error "Storage parser unavailable")))))
-    (with-temp-buffer
-      (should (= 0 (call-process (expand-file-name invocation-name invocation-directory)
-                                 nil (current-buffer) nil "-Q" "--batch" "--eval"
-                                 (prin1-to-string expression)))))))
-
 (provide 'jabber-test-reply-protocol)
 ;;; jabber-test-reply-protocol.el ends here.

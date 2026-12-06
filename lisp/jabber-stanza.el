@@ -160,8 +160,6 @@ Set to a string to also append XML input and output to that file."
     (jabber-log-xml jc "sending" header)
     (jabber-send-string jc header)))
 
-(defvar jabber-xml-data)                ; jabber.el
-
 (defvar jabber-stanza-error-handler nil
   "Handler installed during stanza dispatch to record a downstream failure.
 Bound per dispatch; call it without arguments on an error or quit.")
@@ -170,8 +168,7 @@ Bound per dispatch; call it without arguments on an error or quit.")
   "Dispatch XML-DATA received on JC through its stanza handler chain.
 Handler errors are contained.  When ERROR-HANDLER is non-nil, first call
 it with each error or quit condition; it may signal to stop dispatch."
-  (let* ((jabber-xml-data xml-data)
-         (jabber-stanza-error-handler nil)
+  (let* ((jabber-stanza-error-handler nil)
          (tag (jabber-xml-node-name xml-data))
          (handlers (pcase tag
                      ('iq jabber-iq-chain)

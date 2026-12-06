@@ -27,7 +27,6 @@
 
 ;;; Code:
 
-(require 'jabber-core)
 (require 'jabber-util)
 (require 'jabber-chat)
 

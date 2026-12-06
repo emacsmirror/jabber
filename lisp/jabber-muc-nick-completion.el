@@ -71,7 +71,6 @@ Note that \":\" or alike not needed (it appended in other string)"
 (defvar jabber-group)                   ; jabber-muc.el
 (defvar jabber-muc-default-nicknames)   ; jabber-muc.el
 (defvar jabber-muc-participants)        ; jabber-muc.el
-(defvar jabber-chatting-with)           ; jabber-chat.el
 
 ;;
 

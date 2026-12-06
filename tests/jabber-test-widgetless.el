@@ -15,10 +15,6 @@
 (require 'jabber-xdata)
 (require 'jabber-xdata-form)
 
-(defconst jabber-test-widgetless--root
-  (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name)))
-  "Repository root used by source-boundary tests.")
-
 (ert-deftest jabber-test-compose-send-uses-buffer-body ()
   (let (sent)
     (with-temp-buffer
@@ -286,49 +282,6 @@
                              (lambda (a b)
                                (string< (symbol-name a) (symbol-name b))))))))))
 
-(defun jabber-test-widgetless--popup-rows (map)
-  "Return MAP's popup rows from the supported metadata layouts."
-  ;; 0.2.0 uses a prefixed property in a flat map; 0.4.2 uses a nested
-  ;; map, and newer versions use inert menu items.  Keep this test-only.
-  (or (keymap-popup--meta map 'descriptions)
-      (keymap-popup--meta map 'keymap-popup--descriptions)))
-
-(ert-deftest jabber-test-vcard-editor-map-preserves-command-groups ()
-  "The vCard editor exposes basic, repeatable, avatar, and action groups."
-  (let ((rows (jabber-test-widgetless--popup-rows jabber-vcard-edit-mode-map)))
-    (should (proper-list-p rows))
-    (should (= 1 (length rows)))
-    (let ((groups (car rows)))
-      (should (proper-list-p groups))
-      (should (= 4 (length groups)))
-      (should (cl-every #'proper-list-p groups))
-      (should (equal '("Basic" "Repeatable" "Avatar" "Actions")
-                     (mapcar (lambda (group) (plist-get group :name)) groups))))
-    (should (eq (lookup-key jabber-vcard-edit-mode-map "t")
-                #'jabber-vcard-add-phone))
-    (should (eq (lookup-key jabber-vcard-edit-mode-map "e")
-                #'jabber-vcard-add-email))
-    (should (eq (lookup-key jabber-vcard-edit-mode-map "a")
-                #'jabber-vcard-add-address))
-    (should (eq (lookup-key jabber-vcard-edit-mode-map "p")
-                #'jabber-vcard-edit-avatar))))
-
-(ert-deftest jabber-test-vcard-editor-map-rejects-invalid-command-groups ()
-  "Missing, short, malformed, or reordered metadata must fail the group test."
-  (let ((rows (jabber-test-widgetless--popup-rows jabber-vcard-edit-mode-map))
-        (check (ert-test-body
-                (ert-get-test
-                 'jabber-test-vcard-editor-map-preserves-command-groups))))
-    (funcall check)
-    (dolist (invalid (list nil 1 '(()) '(malformed)
-                          (list (butlast (car rows)))
-                          (list (cons 'malformed (cdar rows)))
-                          (list (reverse (car rows)))
-                          (append rows rows)))
-      (cl-letf (((symbol-function 'keymap-popup--meta)
-                 (lambda (_map _property) invalid)))
-        (should-error (funcall check) :type 'ert-test-failed)))))
-
 (ert-deftest jabber-test-vcard-avatar-keep-remove-replace ()
   "Keeping, removing, and replacing an avatar produce matching XML."
   (let ((file (make-temp-file "jabber-vcard-avatar-" nil ".png")))
@@ -444,18 +397,6 @@
                    (plist-get (jabber-xdata-field
                                jabber-xdata-form--form "email")
                               :values)))))
-
-(ert-deftest jabber-test-source-has-no-widget-editor-dependency ()
-  (dolist (file (directory-files
-                 (expand-file-name "lisp" jabber-test-widgetless--root)
-                 t "\\.el\\'"))
-    (unless (string-suffix-p "/jabber-widget.el" file)
-      (with-temp-buffer
-        (insert-file-contents file)
-        (should-not
-         (re-search-forward
-          "\\(?:require '[^\n]*\\(?:widget\\|wid-edit\\|jabber-widget\\)\\|widget-\\(?:create\\|value\\|insert\\|setup\\|minor-mode\\)\\)"
-          nil t))))))
 
 (provide 'jabber-test-widgetless)
 

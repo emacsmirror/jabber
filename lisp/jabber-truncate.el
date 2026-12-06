@@ -26,9 +26,6 @@
 
 ;;; Code:
 
-(require 'cl-lib)
-
-(require 'jabber-alert)
 (require 'ewoc)
 
 (defvar jabber-log-lines-to-keep 1000
@@ -37,7 +34,6 @@
 ;; Truncation and chat-buffer support form a reload cycle, so this reverse
 ;; call remains lazy.
 (defvar jabber-chat-ewoc)               ; jabber-chatbuffer.el
-(defvar jabber-chat--msg-nodes)        ; jabber-chatbuffer.el
 (declare-function jabber-chat-ewoc-unregister-node
                   "jabber-chatbuffer" (node))
 (autoload 'jabber-chat-ewoc-unregister-node "jabber-chatbuffer")

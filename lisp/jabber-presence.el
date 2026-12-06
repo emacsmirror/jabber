@@ -63,7 +63,6 @@ stanza.")
 (defvar jabber-default-show)            ; jabber.el
 (defvar jabber-default-status)          ; jabber.el
 (defvar jabber-default-priority)        ; jabber.el
-(defvar jabber-silent-mode)             ; jabber.el
 (defvar jabber-roster-xmlns)           ; jabber-xml.el
 
 ;;

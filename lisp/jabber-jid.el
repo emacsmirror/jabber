@@ -33,8 +33,7 @@
 (defun jabber-jid-user (jid)
   "Return the user portion (username@server) of JID.
 JID must be a string."
-  ;;transports don't have @, so don't require it
-  ;;(string-match ".*@[^/]*" jid)
+  ;; Transports don't have @, so don't require it.
   (string-match "[^/]*" jid)
   (match-string 0 jid))
 

@@ -26,7 +26,6 @@
 
 ;;; Code:
 
-(require 'jabber-core)
 (require 'jabber-alert)
 (require 'jabber-buffer-registry)
 (require 'jabber-chatbuffer)
@@ -483,8 +482,6 @@ Do not overwrite a newer reply selection."
                   "jabber-muc" (msg &optional local dont-print-nick-p))
 (declare-function jabber-muc-system-prompt
                   "jabber-muc" (&rest _ignore))
-(defvar jabber-backlog-days)
-(defvar jabber-backlog-number)
 (declare-function jabber-message-correct--replace-id
                   "jabber-message-correct" (xml-data))
 (declare-function jabber-message-correct--apply
@@ -1506,34 +1503,6 @@ Returns a list of (URL . DESC) cons cells, or nil."
                 xml-data jabber-muc-xmlns-user)))
     (and muc-x (jabber-xml-get-children muc-x 'invite))))
 
-(defconst jabber-chat--reply-xmlns "urn:xmpp:reply:0"
-  "XEP-0461 message replies namespace.")
-
-(defconst jabber-chat--fallback-xmlns "urn:xmpp:fallback:0"
-  "XEP-0428 fallback indication namespace.")
-
-(defun jabber-chat--fallback-offset (value)
-  "Return VALUE as a non-negative integer, or nil."
-  (and (stringp value)
-       (string-match-p "\\`[0-9]+\\'" value)
-       (string-to-number value)))
-
-(defun jabber-chat--reply-fallback-element (xml-data)
-  "Return the XEP-0428 <fallback/> element for replies in XML-DATA.
-A stanza may carry several fallback elements with different `for'
-attributes; a non-reply one must not mask the reply one."
-  (seq-find
-   (lambda (child)
-     (and (eq (jabber-xml-node-name child) 'fallback)
-          (equal (jabber-xml-get-xmlns child) jabber-chat--fallback-xmlns)
-          (equal (jabber-xml-get-attribute child 'for)
-                 jabber-chat--reply-xmlns)))
-   (jabber-xml-node-children xml-data)))
-
-(defun jabber-chat--reply-fallback-range (xml-data)
-  "Return shared reply metadata from XML-DATA."
-  (jabber-xml-reply-fallback-range xml-data))
-
 (defconst jabber-chat--sid-xmlns "urn:xmpp:sid:0"
   "XEP-0359 unique and stable stanza IDs namespace.")
 
@@ -2217,17 +2186,6 @@ KEY, IV, and ALLOWED-TYPES follow
             (list :error 'decrypt
                   :message (error-message-string err)))))))
 
-(defun jabber-chat--aesgcm-image-from-body (encrypted key iv allowed-types)
-  "Decrypt ENCRYPTED with KEY and IV and build an inline image.
-Return nil when ENCRYPTED is missing or exceeds
-`jabber-image-max-bytes', decryption fails, or the plaintext
-fails the ALLOWED-TYPES check per `jabber-image-from-data'."
-  (let ((result (jabber-chat--aesgcm-image-result-from-body
-                 encrypted key iv allowed-types)))
-    (when (eq (plist-get result :error) 'decrypt)
-      (message "aesgcm: decryption failed: %s" (plist-get result :message)))
-    (plist-get result :image)))
-
 (defun jabber-chat--fetch-aesgcm-image-result
     (url allowed-types callback &rest cbargs)
   "Fetch URL and call CALLBACK with a decrypted image result and CBARGS.
@@ -2251,18 +2209,6 @@ ALLOWED-TYPES restricts the decoded image types; nil permits any."
              allowed-types callback cbargs)
        'silent
        'inhibit-cookies))))
-
-(defun jabber-chat--fetch-aesgcm-image (url allowed-types callback &rest cbargs)
-  "Fetch and decrypt an aesgcm:// image URL.
-Downloads via HTTPS, decrypts with AES-256-GCM, and calls
-CALLBACK with the created image (or nil) followed by CBARGS.
-ALLOWED-TYPES and `jabber-image-max-bytes' are enforced per
-`jabber-image-from-data'."
-  (apply #'jabber-chat--fetch-aesgcm-image-result
-         url allowed-types
-         (lambda (result cb args)
-           (apply cb (plist-get result :image) args))
-         callback cbargs))
 
 (defconst jabber-chat--image-extension-types
   '(("png"  . png)

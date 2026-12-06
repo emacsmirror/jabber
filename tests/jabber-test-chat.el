@@ -1134,14 +1134,6 @@ Stubs `jabber-connection-bare-jid' to a fixed account."
         (jabber-chat-goto-address nil nil :printp)
         (should-not called)))))
 
-;;; Group 9: jabber-chat-muc-presence-patterns-history variable
-
-(ert-deftest jabber-test-chat-muc-presence-patterns-history-exists ()
-  "The correctly-named history variable exists and is nil by default."
-  (should (boundp 'jabber-chat-muc-presence-patterns-history))
-  ;; The old typo should not exist
-  (should-not (boundp 'jaber-chat-much-presence-patterns-history)))
-
 ;;; Group 10: inline image resizing
 
 (defmacro jabber-test-chat-with-inline-image (&rest body)
@@ -1823,8 +1815,10 @@ JC is a fake connection from `jabber-test-chat--make-fake-jc'."
     (cl-letf (((symbol-function 'jabber-omemo-aesgcm-decrypt)
                (lambda (&rest _) (setq decrypted t) "plain")))
       (let ((jabber-image-max-bytes 4))
-        (should-not (jabber-chat--aesgcm-image-from-body
-                     "too big ciphertext" "key" "iv" nil))
+        (should-not (plist-get
+                     (jabber-chat--aesgcm-image-result-from-body
+                      "too big ciphertext" "key" "iv" nil)
+                     :image))
         (should-not decrypted)))))
 
 (ert-deftest jabber-test-chat-aesgcm-image-threads-allowed-types ()
@@ -1833,8 +1827,10 @@ JC is a fake connection from `jabber-test-chat--make-fake-jc'."
             ((symbol-function 'jabber-image--result-from-data)
              (lambda (data types) (list :image (list data types)))))
     (let ((jabber-image-max-bytes nil))
-      (should (equal (jabber-chat--aesgcm-image-from-body
-                      "ct" "key" "iv" '(png))
+      (should (equal (plist-get
+                      (jabber-chat--aesgcm-image-result-from-body
+                       "ct" "key" "iv" '(png))
+                      :image)
                      '("plaintext" (png)))))))
 
 (ert-deftest jabber-test-chat-aesgcm-decode-failure-retains-plaintext ()
@@ -1849,7 +1845,9 @@ JC is a fake connection from `jabber-test-chat--make-fake-jc'."
       (should (equal (plist-get result :data) "decrypted-heic")))))
 
 (ert-deftest jabber-test-chat-aesgcm-image-nil-body-returns-nil ()
-  (should-not (jabber-chat--aesgcm-image-from-body nil "key" "iv" nil)))
+  (should-not (plist-get
+               (jabber-chat--aesgcm-image-result-from-body nil "key" "iv" nil)
+               :image)))
 
 ;;; Group 14: image display policy
 

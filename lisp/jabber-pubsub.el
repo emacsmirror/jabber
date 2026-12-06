@@ -30,7 +30,6 @@
 
 (require 'jabber-iq)
 (require 'jabber-xml)
-(require 'jabber-util)
 (require 'jabber-disco)
 
 ;; Global reference declarations
