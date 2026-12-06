@@ -7,4 +7,16 @@ Vendored files: omemo.c, omemo.h, hacl.c, driver.h, mbedtls.c, openssl.c, LICENS
 
 This tree intentionally keeps only the files needed to build the
 emacs-jabber OMEMO native module with the HACL* crypto driver and either
-the Mbed TLS or OpenSSL driver.
+the Mbed TLS or OpenSSL 3 driver.
+
+Licensing:
+- omemo.c, omemo.h, driver.h, mbedtls.c, openssl.c: ISC (see LICENSE).
+- hacl.c: Apache-2.0 / MIT (INRIA and Microsoft Corporation; see header in hacl.c).
+
+Local patches on top of upstream commit b156667e922a8c518746629719e4348b6a46d84d:
+- ff30a2c: Android getrandom compilation fix.
+- 66a5ed5: Transactional skipped-key consumption in omemoRemoveMessageKey.
+- ff43627: Protobuf varint and bounds hardening during session deserialization.
+- 1e514e3: Wipe/free Mbed TLS AES contexts on release.
+- 2b83302: Propagate CBC encryption failures and preserve refilled store serialization.
+- openssl.c INT_MAX length checks before casting size_t to int in EVP_*Update.
