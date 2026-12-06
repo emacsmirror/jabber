@@ -22,7 +22,11 @@
 #include <sys/random.h>
 #endif
 
+#ifdef JABBER_OMEMO_OPENSSL
+#include <openssl/evp.h>
+#else
 #include <mbedtls/gcm.h>
+#endif
 
 #include "picomemo/omemo.h"
 
@@ -1352,6 +1356,72 @@ F_heartbeat(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     return make_unibyte(env, msg.p, msg.n);
 }
 
+/* XEP-0454 media payloads use AES-256-GCM, which picomemo's driver does not
+   expose (its GCM helpers are AES-128).  Both supported backends implement it
+   here behind one interface. */
+
+static int
+aesgcm_encrypt(uint8_t *out, uint8_t tag[16], const uint8_t *in, size_t n,
+               const uint8_t key[32], const uint8_t iv[12])
+{
+#ifdef JABBER_OMEMO_OPENSSL
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int len = 0, rc = -1;
+    if (!ctx)
+        return -1;
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+        EVP_EncryptInit_ex(ctx, NULL, NULL, key, iv) == 1 &&
+        EVP_EncryptUpdate(ctx, out, &len, in, (int)n) == 1 && len == (int)n &&
+        EVP_EncryptFinal_ex(ctx, out + len, &len) == 1 && len == 0 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1)
+        rc = 0;
+    EVP_CIPHER_CTX_free(ctx);
+    return rc;
+#else
+    mbedtls_gcm_context ctx;
+    mbedtls_gcm_init(&ctx);
+    int rc = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
+    if (!rc)
+        rc = mbedtls_gcm_crypt_and_tag(&ctx, MBEDTLS_GCM_ENCRYPT, n, iv, 12,
+                                       NULL, 0, in, out, 16, tag);
+    mbedtls_gcm_free(&ctx);
+    return rc;
+#endif
+}
+
+static int
+aesgcm_decrypt(uint8_t *out, const uint8_t *in, size_t n,
+               const uint8_t tag[16], const uint8_t key[32],
+               const uint8_t iv[12])
+{
+#ifdef JABBER_OMEMO_OPENSSL
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    int len = 0, rc = -1;
+    if (!ctx)
+        return -1;
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, NULL, NULL) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12, NULL) == 1 &&
+        EVP_DecryptInit_ex(ctx, NULL, NULL, key, iv) == 1 &&
+        EVP_DecryptUpdate(ctx, NULL, &len, "", 0) == 1 &&
+        EVP_DecryptUpdate(ctx, out, &len, in, (int)n) == 1 && len == (int)n &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, (void *)tag) == 1 &&
+        EVP_DecryptFinal_ex(ctx, out + len, &len) == 1 && len == 0)
+        rc = 0;
+    EVP_CIPHER_CTX_free(ctx);
+    return rc;
+#else
+    mbedtls_gcm_context ctx;
+    mbedtls_gcm_init(&ctx);
+    int rc = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
+    if (!rc)
+        rc = mbedtls_gcm_auth_decrypt(&ctx, n, iv, 12, NULL, 0,
+                                      tag, 16, in, out);
+    mbedtls_gcm_free(&ctx);
+    return rc;
+#endif
+}
+
 /*  jabber-omemo--aesgcm-decrypt  */
 
 static emacs_value
@@ -1413,13 +1483,7 @@ F_aesgcm_decrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
         return Qnil_v;
     }
 
-    mbedtls_gcm_context ctx;
-    mbedtls_gcm_init(&ctx);
-    int rc = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (!rc)
-        rc = mbedtls_gcm_auth_decrypt(&ctx, ct_len, iv, 12, NULL, 0,
-                                       tag, 16, ctbuf, plaintext);
-    mbedtls_gcm_free(&ctx);
+    int rc = aesgcm_decrypt(plaintext, ctbuf, ct_len, tag, key, iv);
 
     if (rc) {
         free(ctbuf);
@@ -1482,14 +1546,7 @@ F_aesgcm_encrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
         return Qnil_v;
     }
 
-    mbedtls_gcm_context ctx;
-    mbedtls_gcm_init(&ctx);
-    int rc = mbedtls_gcm_setkey(&ctx, MBEDTLS_CIPHER_ID_AES, key, 256);
-    if (!rc)
-        rc = mbedtls_gcm_crypt_and_tag(&ctx, MBEDTLS_GCM_ENCRYPT,
-                                        pt_len, iv, 12, NULL, 0,
-                                        ptbuf, outbuf, 16, outbuf + pt_len);
-    mbedtls_gcm_free(&ctx);
+    int rc = aesgcm_encrypt(outbuf, outbuf + pt_len, ptbuf, pt_len, key, iv);
     free(ptbuf);
 
     if (rc) {

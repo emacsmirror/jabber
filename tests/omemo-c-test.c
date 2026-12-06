@@ -1,25 +1,24 @@
 /* Local picomemo regressions.  Synthetic stores only; never print material.
- * The CBC fault is linked only into this standalone test executable. */
+ * The CBC fault is linked only into this standalone test executable.  The
+ * Makefile renames the driver call in omemo.c and maps __real_* to the real
+ * backend, so the test works with either crypto backend. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <mbedtls/aes.h>
-#include "picomemo/omemo.h"
+#include "picomemo/driver.h"
 
 static int fail_cbc;
-int __real_mbedtls_aes_crypt_cbc(mbedtls_aes_context *, int, size_t,
-                               unsigned char iv[16], const unsigned char *,
-                               unsigned char *);
-int __wrap_mbedtls_aes_crypt_cbc(mbedtls_aes_context *ctx, int mode, size_t n,
-                               unsigned char *iv, const unsigned char *src,
-                               unsigned char *dst) {
+int __real_omemoDriverAesEncrypt(omemoKey k, size_t n, uint8_t iv[static 16],
+                                 const uint8_t *s, uint8_t *d);
+int __wrap_omemoDriverAesEncrypt(omemoKey k, size_t n, uint8_t iv[static 16],
+                                 const uint8_t *s, uint8_t *d) {
   if (fail_cbc) {
     /* A failed backend may already have written partial output. */
-    memset(dst, 0xa5, n);
-    return MBEDTLS_ERR_AES_INVALID_INPUT_LENGTH;
+    memset(d, 0xa5, n);
+    return OMEMO_ECRYPTO;
   }
-  return __real_mbedtls_aes_crypt_cbc(ctx, mode, n, iv, src, dst);
+  return __real_omemoDriverAesEncrypt(k, n, iv, s, d);
 }
 
 static void encrypt_failure(void) {
