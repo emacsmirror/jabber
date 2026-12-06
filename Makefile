@@ -74,25 +74,18 @@ lint-check-declare:
 
 # Both declaration checks and their regression fixtures consume native exports.
 do-lint-check-declare: do-module
-	@set -e; for file in $(LINT_FILES); do \
-	  JABBER_LINT_MODE=declare JABBER_LINT_FILE="$$file" \
-	  $(EMACS_CMD) $(EMACS_OPTS) -L admin -L lisp -l admin/check-lisp; \
-	done
+	@printf '%s\0' $(LINT_FILES) | xargs -0 -n 1 -P $(JOBS) sh -c \
+	  'JABBER_LINT_MODE=declare JABBER_LINT_FILE="$$1" $(EMACS_CMD) $(EMACS_OPTS) -L admin -L lisp -l admin/check-lisp' _
 
 lint-checkdoc:
 	@$(ENV_MAKE) do-lint-checkdoc
 
 do-lint-checkdoc:
-	@set -e; for file in $(LINT_FILES); do \
-	  case "$$file" in lisp/jabber-autoloads.el) continue;; esac; \
-	  JABBER_LINT_MODE=checkdoc JABBER_LINT_FILE="$$file" \
-	  $(EMACS_CMD) $(EMACS_OPTS) -L admin -L lisp -l admin/check-lisp; \
-	done
+	@printf '%s\0' $(filter-out lisp/jabber-autoloads.el,$(LINT_FILES)) | xargs -0 -n 1 -P $(JOBS) sh -c \
+	  'JABBER_LINT_MODE=checkdoc JABBER_LINT_FILE="$$1" $(EMACS_CMD) $(EMACS_OPTS) -L admin -L lisp -l admin/check-lisp' _
 
 lint-package-lint:
-	@set -e; for file in lisp/*.el; do \
-	  $(EMACS_CMD) $(EMACS_OPTS) -l admin/check-package-lint "$$file"; \
-	done
+	@printf '%s\0' lisp/*.el | xargs -0 -n 1 -P $(JOBS) $(EMACS_CMD) $(EMACS_OPTS) -l admin/check-package-lint
 
 lint-relint:
 	$(EMACS_CMD) $(EMACS_OPTS) \
@@ -108,13 +101,13 @@ lint-byte-comp:
 	@$(ENV_MAKE) do-lint-byte-comp
 
 do-lint-byte-comp:
-	EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/check-compile byte
+	JOBS="$(JOBS)" EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/check-compile byte
 
 lint-native-comp:
 	@$(ENV_MAKE) do-lint-native-comp
 
 do-lint-native-comp:
-	EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/check-compile native
+	JOBS="$(JOBS)" EMACS_CMD="$(EMACS_CMD)" EMACS_OPTS="$(EMACS_OPTS)" ./admin/check-compile native
 
 lint:
 	@$(ENV_MAKE) do-lint
