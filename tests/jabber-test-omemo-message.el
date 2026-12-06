@@ -99,6 +99,61 @@ Clears OMEMO in-memory caches and tears down on exit."
     (should-not (plist-get parsed :payload))
     (should (= 1 (length (plist-get parsed :keys))))))
 
+(ert-deftest jabber-test-omemo-message-parse-encrypted-malformed ()
+  "Malformed <encrypted> elements record errors without aborting detection."
+  (let ((no-header (jabber-omemo--parse-encrypted
+                    '(message () (encrypted ((xmlns . "eu.siacs.conversations.axolotl")))))))
+    (should (plist-get no-header :error)))
+  (let ((bad-iv (jabber-omemo--parse-encrypted
+                 `(message ()
+                           (encrypted ((xmlns . "eu.siacs.conversations.axolotl"))
+                                      (header ((sid . "1")) (iv () "%%%%"))
+                                      (payload () ,(base64-encode-string "ct" t)))))))
+    (should (plist-get bad-iv :error))
+    (should (plist-get bad-iv :payload))
+    (should-error
+     (jabber-omemo--decrypt-stanza 'jc '(message ()) bad-iv)
+     :type 'jabber-omemo-error))
+  (let ((short-iv (jabber-omemo--parse-encrypted
+                   `(message ()
+                             (encrypted ((xmlns . "eu.siacs.conversations.axolotl"))
+                                        (header ((sid . "1")) (iv () "YQ=="))
+                                        (payload () ,(base64-encode-string "ct" t)))))))
+    (should (plist-get short-iv :error))
+    (should (plist-get short-iv :payload))
+    (let (ratchet-touched)
+      (cl-letf (((symbol-function 'jabber-omemo--decrypt-key-with-session)
+                 (lambda (&rest _) (setq ratchet-touched t))))
+        (should-error
+         (jabber-omemo--decrypt-stanza 'jc '(message ()) short-iv)
+         :type 'jabber-omemo-error)
+        (should-not ratchet-touched))))
+  (let ((bad-payload
+         (jabber-omemo--parse-encrypted
+          `(message ()
+                    (encrypted ((xmlns . "eu.siacs.conversations.axolotl"))
+                               (header ((sid . "1"))
+                                       (iv () ,(base64-encode-string
+                                                (make-string 12 ?a) t)))
+                               (payload () "%%%%"))))))
+    (should (plist-get bad-payload :error))
+    (should (plist-get bad-payload :payload)))
+  (let* ((xml `(message ()
+                        (encrypted ((xmlns . "eu.siacs.conversations.axolotl"))
+                                   (header ((sid . "7"))
+                                           (key ((rid . "bad")) "YQ==")
+                                           (key ((rid . "3")) "%%%%")
+                                           (key ((rid . "5")))
+                                           (key ((rid . "9"))
+                                                ,(base64-encode-string "ok" t))
+                                           (iv () ,(base64-encode-string
+                                                    (make-string 12 ?a) t))))))
+         (parsed (jabber-omemo--parse-encrypted xml)))
+    (should parsed)
+    (should-not (plist-get parsed :error))
+    (should (equal '((9 :data "ok" :pre-key-p nil))
+                   (plist-get parsed :keys)))))
+
 ;;; Group 3: Build encrypted XML
 
 (ert-deftest jabber-test-omemo-message-build-encrypted-structure ()

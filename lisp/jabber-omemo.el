@@ -73,6 +73,7 @@ rotation, so in-flight pre-key messages still decrypt."
   "Nodes already reconfigured this session to prevent retry loops.")
 
 (defvar jabber-post-connect-hooks)
+(defvar jabber-post-resume-hooks)
 (defvar jabber-pre-disconnect-hook)
 (defvar jabber-pubsub-node-handlers)
 (defvar jabber-chat-ewoc)
@@ -199,6 +200,7 @@ Zeroes the matching slot per XEP-0384 one-time use;
 `jabber-omemo-refill-pre-keys' regenerates zeroed slots.  The
 store must be re-serialized afterwards.  Returns non-nil when a
 slot was removed."
+  (jabber-omemo--require-module)
   (jabber-omemo--remove-pre-key store-ptr id))
 
 (defun jabber-omemo-used-pre-key-id (session-ptr)
@@ -206,6 +208,7 @@ slot was removed."
 Zero when the session never consumed a pre-key.  Only meaningful
 right after a fresh session decrypted a pre-key message; the
 value persists in the serialized session."
+  (jabber-omemo--require-module)
   (jabber-omemo--used-pre-key-id session-ptr))
 
 (defun jabber-omemo-refill-pre-keys (store-ptr)
@@ -472,8 +475,11 @@ Extracts <device id=\"N\"/> from the <list> element."
           (when list-el
             (dolist (dev (jabber-xml-get-children list-el 'device))
               (let ((id-str (jabber-xml-get-attribute dev 'id)))
-                (when id-str
-                  (push (string-to-number id-str) ids))))))))
+                (when (and (stringp id-str)
+                           (string-match-p "\\`[0-9]+\\'" id-str))
+                  (let ((id (string-to-number id-str)))
+                    (when (< 0 id (ash 1 31))
+                      (push id ids))))))))))
     (nreverse ids)))
 
 (defun jabber-omemo--build-device-list-xml (device-ids)
@@ -1001,8 +1007,8 @@ pre-key message from the same catchup still decrypts; the
 established session and the decrypt dedup cache cover the live
 window in the meantime.")
 
-(defvar jabber-omemo--prekey-flush-timer nil
-  "Debounce timer for `jabber-omemo--flush-prekey-removals'.")
+(defvar jabber-omemo--prekey-flush-timers (make-hash-table :test #'equal)
+  "Account to debounce timer for `jabber-omemo--flush-prekey-removals'.")
 
 (defconst jabber-omemo--prekey-flush-delay 30
   "Seconds to wait before removing consumed pre-keys.
@@ -1023,9 +1029,12 @@ Warn once when it does not (stale jabber-omemo-core.so)."
           (message "OMEMO: jabber-omemo-core.so predates pre-key removal; \
 run `make module' to rebuild")))))
 
-(defun jabber-omemo--mam-syncing-p ()
-  "Return non-nil when a MAM catchup is in progress."
-  (and (fboundp 'jabber-mam-syncing-p) (jabber-mam-syncing-p)))
+(defun jabber-omemo--mam-syncing-p (&optional jc)
+  "Return non-nil when a MAM catchup is in progress, optionally for JC."
+  (and (fboundp 'jabber-mam-syncing-p)
+       (if jc
+           (jabber-mam-syncing-p jc)
+         (jabber-mam-syncing-p))))
 
 (defun jabber-omemo--note-consumed-prekey (jc session-ptr)
   "Record SESSION-PTR's consumed one-time pre-key for later removal.
@@ -1045,39 +1054,66 @@ sessions.  Schedules a debounced flush."
                                            jabber-omemo--pending-prekey-removals)))))
         (jabber-omemo--schedule-prekey-flush jc)))))
 
+(defun jabber-omemo--cancel-prekey-flush-timer (account)
+  "Cancel and clear any pending pre-key flush timer for ACCOUNT."
+  (let ((timer (gethash account jabber-omemo--prekey-flush-timers)))
+    (when (timerp timer)
+      (cancel-timer timer))
+    (remhash account jabber-omemo--prekey-flush-timers)))
+
+(defun jabber-omemo--rearm-prekey-flush (jc)
+  "Arm the debounced pre-key removal flush for JC when removals are pending.
+Deferring through the timer lets MAM catch-up start on connect or
+resume before any consumed pre-key is removed."
+  (when (and (jabber-connection-active-p jc)
+             (gethash (jabber-connection-bare-jid jc)
+                      jabber-omemo--pending-prekey-removals))
+    (jabber-omemo--schedule-prekey-flush jc)))
+
+(defun jabber-omemo--prekey-flush-timer-fired (jc)
+  "Handle the debounced pre-key removal timer firing for JC."
+  (let ((account (jabber-connection-bare-jid jc)))
+    (remhash account jabber-omemo--prekey-flush-timers)
+    (when (jabber-connection-active-p jc)
+      (jabber-omemo--flush-prekey-removals jc))))
+
 (defun jabber-omemo--schedule-prekey-flush (jc)
   "Restart the debounced pre-key removal flush for JC."
-  (when (timerp jabber-omemo--prekey-flush-timer)
-    (cancel-timer jabber-omemo--prekey-flush-timer))
-  (setq jabber-omemo--prekey-flush-timer
-        (run-with-timer jabber-omemo--prekey-flush-delay nil
-                        #'jabber-omemo--flush-prekey-removals jc)))
+  (let ((account (jabber-connection-bare-jid jc)))
+    (jabber-omemo--cancel-prekey-flush-timer account)
+    (puthash account
+             (run-with-timer jabber-omemo--prekey-flush-delay nil
+                             #'jabber-omemo--prekey-flush-timer-fired jc)
+             jabber-omemo--prekey-flush-timers)))
 
 (defun jabber-omemo--flush-prekey-removals (jc)
   "Remove consumed one-time pre-keys for JC's account and republish.
-No-op while a MAM sync is running (the sync-complete hook retries)
-or when nothing is pending.  Removes each pending pre-key from the
-store, refills, persists, and republishes the bundle; the drift
-check in `jabber-omemo--bundle-needs-republish-p' cannot see an
-id-level replacement, so the publish is unconditional."
+Defers and rearms while a MAM sync is running for JC, and is a no-op
+when nothing is pending.  Removes each pending pre-key from the store,
+refills, persists, and republishes the bundle; the drift check in
+`jabber-omemo--bundle-needs-republish-p' cannot see an id-level
+replacement, so the publish is unconditional."
   (let* ((account (jabber-connection-bare-jid jc))
          (ids (gethash account jabber-omemo--pending-prekey-removals)))
     (when (and ids
-               (not (jabber-omemo--mam-syncing-p))
+               (jabber-connection-active-p jc)
                (jabber-omemo--prekey-exports-p))
-      (remhash account jabber-omemo--pending-prekey-removals)
-      (let ((store-ptr (jabber-omemo--get-store jc)))
-        (dolist (id ids)
-          (jabber-omemo-remove-pre-key store-ptr id))
-        (jabber-omemo-refill-pre-keys store-ptr)
-        (jabber-omemo--persist-store jc)
-        (message "OMEMO: removed %d consumed pre-key(s)" (length ids))
-        (jabber-omemo--publish-bundle jc)))))
+      (if (jabber-omemo--mam-syncing-p jc)
+          (jabber-omemo--schedule-prekey-flush jc)
+        (jabber-omemo--cancel-prekey-flush-timer account)
+        (remhash account jabber-omemo--pending-prekey-removals)
+        (let ((store-ptr (jabber-omemo--get-store jc)))
+          (dolist (id ids)
+            (jabber-omemo-remove-pre-key store-ptr id))
+          (jabber-omemo-refill-pre-keys store-ptr)
+          (jabber-omemo--persist-store jc)
+          (message "OMEMO: removed %d consumed pre-key(s)" (length ids))
+          (jabber-omemo--publish-bundle jc))))))
 
 (defun jabber-omemo--on-mam-sync-complete (_peers)
-  "Flush pending pre-key removals once MAM catchup has finished."
-  (unless (jabber-omemo--mam-syncing-p)
-    (dolist (jc jabber-connections)
+  "Flush pending pre-key removals for each idle connection."
+  (dolist (jc jabber-connections)
+    (unless (jabber-omemo--mam-syncing-p jc)
       (jabber-omemo--flush-prekey-removals jc))))
 
 ;;; Session establishment
@@ -1251,35 +1287,62 @@ ENC-RESULT is the plist from `jabber-omemo-encrypt-message'."
 
 ;;; Message decryption XML
 
+(defun jabber-omemo--decode-base64 (text)
+  "Return decoded unibyte string for non-empty base64 TEXT, or nil."
+  (when (and (stringp text) (not (string-empty-p text)))
+    (condition-case nil
+        (base64-decode-string text)
+      (error nil))))
+
 (defun jabber-omemo--parse-encrypted (xml-data)
   "Parse OMEMO <encrypted> element from XML-DATA.
-Returns plist (:sid INT :iv BYTES :payload BYTES :keys ALIST)
-where :keys is ((DEVICE-ID :data BYTES :pre-key-p BOOL) ...).
+Returns plist (:sid INT :iv BYTES :payload BYTES :keys ALIST) with
+optional :error STRING when required fields are malformed.
+:keys is ((DEVICE-ID :data BYTES :pre-key-p BOOL) ...); malformed
+recipient <key> elements are skipped.
 Returns nil if no <encrypted> element."
   (when-let* ((encrypted (jabber-xml-child-with-xmlns
                           xml-data jabber-omemo-xmlns)))
     (let* ((header (car (jabber-xml-get-children encrypted 'header)))
-           (sid (string-to-number
-                 (or (jabber-xml-get-attribute header 'sid) "0")))
-           (iv-el (car (jabber-xml-get-children header 'iv)))
-           (iv (base64-decode-string
-                (car (jabber-xml-node-children iv-el))))
+           (sid (if header
+                    (string-to-number
+                     (or (jabber-xml-get-attribute header 'sid) "0"))
+                  0))
+           (iv-el (and header (car (jabber-xml-get-children header 'iv))))
+           (iv (and iv-el
+                    (jabber-omemo--decode-base64
+                     (car (jabber-xml-node-children iv-el)))))
            (payload-el (car (jabber-xml-get-children encrypted 'payload)))
-           (payload (when payload-el
-                      (let ((text (car (jabber-xml-node-children payload-el))))
-                        (when (and text (not (string-empty-p text)))
-                          (base64-decode-string text)))))
+           (payload-text (and payload-el
+                              (car (jabber-xml-node-children payload-el))))
+           (has-payload (and (stringp payload-text)
+                             (not (string-empty-p payload-text))))
+           (payload (and has-payload
+                         (jabber-omemo--decode-base64 payload-text)))
+           (parse-error (cond
+                         ((not header) "Missing OMEMO header")
+                         ((not (and iv (= (length iv) 12)))
+                          "Invalid or missing OMEMO IV")
+                         ((and has-payload (not payload))
+                          "Invalid OMEMO payload base64")))
            keys)
-      (dolist (key-el (jabber-xml-get-children header 'key))
-        (let ((rid (string-to-number
-                    (or (jabber-xml-get-attribute key-el 'rid) "0")))
-              (pre-key-p (equal (jabber-xml-get-attribute key-el 'prekey)
-                                "true"))
-              (data (base64-decode-string
-                     (car (jabber-xml-node-children key-el)))))
-          (push (list rid :data data :pre-key-p pre-key-p) keys)))
-      (list :sid sid :iv iv :payload payload
-            :keys (nreverse keys)))))
+      (when header
+        (dolist (key-el (jabber-xml-get-children header 'key))
+          (let ((rid-str (jabber-xml-get-attribute key-el 'rid))
+                (data (jabber-omemo--decode-base64
+                       (car (jabber-xml-node-children key-el)))))
+            (when (and data
+                       (stringp rid-str)
+                       (string-match-p "\\`[0-9]+\\'" rid-str))
+              (let ((rid (string-to-number rid-str))
+                    (pre-key-p (equal (jabber-xml-get-attribute key-el 'prekey)
+                                      "true")))
+                (when (> rid 0)
+                  (push (list rid :data data :pre-key-p pre-key-p) keys)))))))
+      (append (list :sid sid :iv iv :payload (or payload (and has-payload t))
+                    :keys (nreverse keys))
+              (when parse-error
+                (list :error parse-error))))))
 
 (defun jabber-omemo--persist-store (jc)
   "Serialize and save the OMEMO store for JC to the database."
@@ -1410,6 +1473,8 @@ Signals structured errors that callers can dispatch on:
   pre-key message on both the existing-session and fresh-session
   paths (usually a stale local pre-key).
 - `jabber-omemo-error' (the parent) for all other crypto failures."
+  (when-let* ((parse-error (plist-get parsed :error)))
+    (signal 'jabber-omemo-error (list parse-error)))
   (let* ((our-did (jabber-omemo--get-device-id jc))
          (account (jabber-connection-bare-jid jc))
          (sender-jid (jabber-omemo--resolve-sender-jid xml-data jc)))
@@ -2163,6 +2228,7 @@ of date, and pre-fetches sessions for open chat buffers."
   (jabber-omemo--maybe-rotate-signed-pre-key jc)
   (jabber-omemo--ensure-device-listed jc)
   (jabber-omemo--publish-bundle-if-needed jc)
+  (jabber-omemo--rearm-prekey-flush jc)
   (jabber-omemo--prefetch-open-chats jc))
 
 (defun jabber-omemo--prefetch-open-chats (jc)
@@ -2180,6 +2246,11 @@ of date, and pre-fetches sessions for open chat buffers."
   "Pre-disconnect hook.  Clear OMEMO in-memory caches."
   (jabber-omemo--fail-all-send-operations
    "OMEMO: connection closed before the message was sent")
+  (maphash (lambda (_account timer)
+             (when (timerp timer)
+               (cancel-timer timer)))
+           jabber-omemo--prekey-flush-timers)
+  (clrhash jabber-omemo--prekey-flush-timers)
   (clrhash jabber-omemo--device-ids)
   (clrhash jabber-omemo--stores)
   (clrhash jabber-omemo--device-lists)
@@ -2190,6 +2261,8 @@ of date, and pre-fetches sessions for open chat buffers."
 
 (defun jabber-omemo--session-reset (jc)
   "Discard OMEMO work not owned by JC's fresh recovery queue."
+  (when-let* ((account (jabber-connection-bare-jid jc)))
+    (jabber-omemo--cancel-prekey-flush-timer account))
   (let* ((state-data (fsm-get-state-data jc))
          (entries (and (plist-get state-data :sm-fresh-recovery)
                        (append (plist-get state-data :nil-entry-pending)
@@ -2280,6 +2353,7 @@ Returns non-nil if handled, nil to fall through to plaintext."
         #'jabber-omemo--handle-device-list)
 
   (add-hook 'jabber-post-connect-hooks #'jabber-omemo-on-connect)
+  (add-hook 'jabber-post-resume-hooks #'jabber-omemo--rearm-prekey-flush)
   (add-hook 'jabber-blocking-ready-hook #'jabber-omemo--prefetch-open-chats)
   (add-hook 'jabber-pre-disconnect-hook #'jabber-omemo--on-disconnect)
   (add-hook 'jabber-lifecycle-session-reset-functions

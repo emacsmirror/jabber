@@ -116,11 +116,30 @@ pagination timer and completion callbacks.")
   "Alist of active automatic peer catch-ups.
 Each entry has the shape ((JC PEER) . TOKEN).")
 
+(defconst jabber-mam--discovery-timeout 60
+  "Seconds before an unanswered catch-up discovery IQ expires.")
+
+(defvar jabber-mam--discovering nil
+  "List of (JC . DEADLINE) entries for pending catch-up disco queries.")
+
+(defun jabber-mam--prune-discovering ()
+  "Drop expired entries from `jabber-mam--discovering'."
+  (let ((now (float-time)))
+    (setq jabber-mam--discovering
+          (cl-remove-if (lambda (entry) (<= (cdr entry) now))
+                        jabber-mam--discovering))))
+
 ;;; Public predicates
 
-(defun jabber-mam-syncing-p ()
-  "Return non-nil if any MAM sync is in progress."
-  (not (null jabber-mam--syncing)))
+(defun jabber-mam-syncing-p (&optional jc)
+  "Return non-nil if a MAM sync or catch-up discovery is in progress.
+When JC is non-nil, check only queries and discoveries owned by JC."
+  (jabber-mam--prune-discovering)
+  (if jc
+      (not (null (or (cl-some (lambda (query) (eq (plist-get query :jc) jc))
+                              jabber-mam--syncing)
+                     (assq jc jabber-mam--discovering))))
+    (not (null (or jabber-mam--syncing jabber-mam--discovering)))))
 
 ;;; Query building
 
@@ -754,14 +773,27 @@ Retry a stale forward cursor once without that cursor, preserving filters."
   "Post-connect hook on JC: sync messages via MAM if enabled.
 Added to `jabber-post-connect-hooks'."
   (when jabber-mam-enable
-    (jabber-disco-get-info
-     jc (jabber-connection-bare-jid jc) nil
-     (lambda (jc _closure-data result)
-       (when (and (listp result)
-                  (not (eq (car result) 'error))
-                  (member jabber-mam-xmlns (cadr result)))
-         (jabber-mam--catch-up jc)))
-     nil)))
+    (jabber-mam--prune-discovering)
+    (let ((entry (cons jc (+ (float-time) jabber-mam--discovery-timeout))))
+      (push entry jabber-mam--discovering)
+      (condition-case err
+          (jabber-disco-get-info
+           jc (jabber-connection-bare-jid jc) nil
+           (lambda (jc _closure-data result)
+             (when (memq entry jabber-mam--discovering)
+               (let ((active (> (cdr entry) (float-time))))
+                 (unwind-protect
+                     (when (and active
+                                (listp result)
+                                (not (eq (car result) 'error))
+                                (member jabber-mam-xmlns (cadr result)))
+                       (jabber-mam--catch-up jc))
+                   (setq jabber-mam--discovering
+                         (delq entry jabber-mam--discovering))))))
+           nil)
+        (error
+         (setq jabber-mam--discovering (delq entry jabber-mam--discovering))
+         (signal (car err) (cdr err)))))))
 
 ;;; 1:1 chat MAM catch-up
 
@@ -866,6 +898,9 @@ Refresh the buffer after settlement."
 
 (defun jabber-mam--cleanup-connection (jc)
   "Retire JC's queries and automatic catch-ups on disconnect."
+  (setq jabber-mam--discovering
+        (cl-remove-if (lambda (entry) (eq (car entry) jc))
+                      jabber-mam--discovering))
   (dolist (query (copy-sequence jabber-mam--syncing))
     (when (eq jc (plist-get query :jc))
       (jabber-mam--complete-query query 'cancelled)))
@@ -875,6 +910,7 @@ Refresh the buffer after settlement."
 
 (defun jabber-mam--cleanup-all ()
   "Retire all MAM queries and automatic catch-ups on disconnect."
+  (setq jabber-mam--discovering nil)
   (dolist (query (copy-sequence jabber-mam--syncing))
     (jabber-mam--complete-query query 'cancelled))
   (dolist (entry (copy-sequence jabber-mam--peer-syncing))

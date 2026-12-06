@@ -178,6 +178,131 @@
       (jabber-omemo-trust-delete)
       (should-not (jabber-omemo--get-session 'fake-jc "peer@example.com" 7)))))
 
+(ert-deftest jabber-test-omemo-trust-set-untrusted-invalidates-cache ()
+  "Untrusting a device evicts its cached session while preserving untrusted status."
+  (let* ((dir (make-temp-file "jabber-untrust-test-" t))
+         (jabber-db-path (expand-file-name "test.sqlite" dir))
+         (jabber-db--connection nil)
+         (jabber-omemo--sessions (make-hash-table :test 'equal))
+         (jabber-omemo-trust--account "me@example.com")
+         (jabber-omemo-trust--peer "peer@example.com")
+         (jabber-omemo-trust--jc 'fake-jc)
+         (key (jabber-omemo--session-key "me@example.com" "peer@example.com" 7)))
+    (unwind-protect
+        (progn
+          (jabber-db-ensure-open)
+          (jabber-omemo-store-save-trust "me@example.com" "peer@example.com" 7 "id" 2)
+          (jabber-omemo-store-save-session "me@example.com" "peer@example.com" 7 "sess")
+          (puthash key 'live-session jabber-omemo--sessions)
+          (cl-letf (((symbol-function 'jabber-omemo-trust--device-at-point)
+                     (lambda () 7))
+                    ((symbol-function 'tabulated-list-print) #'ignore))
+            (jabber-omemo-trust-set-untrusted))
+          (should-not (gethash key jabber-omemo--sessions))
+          (should-not (jabber-omemo-store-load-session
+                       "me@example.com" "peer@example.com" 7))
+          (should (= -1 (plist-get (jabber-omemo-store-load-trust
+                                    "me@example.com" "peer@example.com" 7)
+                                   :trust))))
+      (jabber-db-close)
+      (delete-directory dir t))))
+
+(ert-deftest jabber-test-omemo-trust-delete-prunes-fetched-peer ()
+  "Deleting a peer device removes it from the fetched display list."
+  (let ((jabber-omemo--sessions (make-hash-table :test 'equal))
+        (jabber-omemo-trust--account "me@example.com")
+        (jabber-omemo-trust--peer "peer@example.com")
+        (jabber-omemo-trust--jc 'fake-jc)
+        (jabber-omemo-trust--fetched '((7 . "k7") (8 . "k8"))))
+    (cl-letf (((symbol-function 'jabber-omemo-trust--device-at-point) (lambda () 7))
+              ((symbol-function 'jabber-connection-bare-jid)
+               (lambda (_) "me@example.com"))
+              ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+              ((symbol-function 'tabulated-list-print) #'ignore)
+              ((symbol-function 'jabber-omemo--delete-session) #'ignore))
+      (jabber-omemo-trust-delete)
+      (should (equal '((8 . "k8")) jabber-omemo-trust--fetched)))))
+
+(ert-deftest jabber-test-omemo-trust-refresh-callback-ignores-deleted-device ()
+  "In-flight list or bundle replies ignore devices deleted since fetch start."
+  (dolist (mode '(show refresh cross-view cross-view-pre-list))
+    (let (list-cb bundle-cb ensured bundle-fetched buf other-buf)
+      (unwind-protect
+          (let ((jabber-omemo--available t)
+                (jabber-omemo--device-lists (make-hash-table :test 'equal))
+                (jabber-omemo--sessions (make-hash-table :test 'equal))
+                (jabber-omemo-trust--delete-seq 0)
+                (jabber-omemo-trust--device-deletes
+                 (make-hash-table :test 'equal)))
+            (cl-letf (((symbol-function 'tabulated-list-print) #'ignore)
+                      ((symbol-function 'switch-to-buffer)
+                       (lambda (b) (setq buf b)))
+                      ((symbol-function 'jabber-connection-bare-jid)
+                       (lambda (_) "me@example.com"))
+                      ((symbol-function 'jabber-omemo--get-device-id)
+                       (lambda (_) 99))
+                      ((symbol-function 'jabber-omemo--remove-device) #'ignore)
+                      ((symbol-function 'jabber-omemo--fetch-device-list)
+                       (lambda (_jc _peer cb)
+                         (if (eq mode 'cross-view-pre-list)
+                             (setq list-cb cb)
+                           (funcall cb '(7)))))
+                      ((symbol-function 'jabber-omemo--fetch-bundle)
+                       (lambda (_jc _peer _did cb)
+                         (setq bundle-fetched t
+                               bundle-cb cb)))
+                      ((symbol-function 'jabber-omemo-trust--device-at-point) (lambda () 7))
+                      ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                      ((symbol-function 'jabber-omemo--delete-session) #'ignore)
+                      ((symbol-function 'jabber-omemo-store-ensure-trust)
+                       (lambda (&rest _) (setq ensured t))))
+              (pcase mode
+                ('show
+                 (jabber-omemo-show-trust 'fake-jc "peer@example.com")
+                 (with-current-buffer buf
+                   (jabber-omemo-trust-delete)))
+                ('refresh
+                 (setq buf (generate-new-buffer " *omemo-trust-test*"))
+                 (with-current-buffer buf
+                   (jabber-omemo-trust-mode)
+                   (setq-local jabber-omemo-trust--account "me@example.com"
+                               jabber-omemo-trust--peer "peer@example.com"
+                               jabber-omemo-trust--jc 'fake-jc)
+                   (jabber-omemo-trust-refresh)
+                   (jabber-omemo-trust-delete)))
+                ('cross-view
+                 (jabber-omemo-show-trust 'fake-jc "me@example.com")
+                 (let ((trust-cb bundle-cb)
+                       (trust-buf buf))
+                   (jabber-omemo-show-fingerprints 'fake-jc)
+                   (setq other-buf buf
+                         buf trust-buf
+                         bundle-cb trust-cb)
+                   (with-current-buffer other-buf
+                     (jabber-omemo-trust-delete))))
+                ('cross-view-pre-list
+                 (jabber-omemo-show-trust 'fake-jc "me@example.com")
+                 (let ((trust-list-cb list-cb)
+                       (trust-buf buf))
+                   (jabber-omemo-show-fingerprints 'fake-jc)
+                   (setq other-buf buf
+                         buf trust-buf)
+                   (with-current-buffer other-buf
+                     (jabber-omemo-trust-delete))
+                   ;; Pre-deletion device-list reply must not fetch bundle for deleted device 7.
+                   (funcall trust-list-cb '(7))
+                   (should-not bundle-fetched))))
+              (when bundle-cb
+                (with-current-buffer buf
+                  (funcall bundle-cb '(:identity-key "ik7"))))
+              (with-current-buffer buf
+                (should-not ensured)
+                (should-not jabber-omemo-trust--fetched))))
+        (when (buffer-live-p buf)
+          (kill-buffer buf))
+        (when (buffer-live-p other-buf)
+          (kill-buffer other-buf))))))
+
 (ert-deftest jabber-test-omemo-trust-delete-durable-state-and-rollback ()
   "Peer and own-device deletion are atomic across SQLite and the cache."
   (dolist (own '(nil t))

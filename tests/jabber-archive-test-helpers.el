@@ -48,6 +48,7 @@
           (jabber-db-path (expand-file-name "history.sqlite" directory))
           (jabber-db--connection nil)
           (jabber-mam--syncing nil)
+          (jabber-mam--discovering nil)
           (jabber-mam--dirty-peers nil)
           (jabber-mam--redraw-peers nil)
           (jabber-mam--redraw-timer nil)

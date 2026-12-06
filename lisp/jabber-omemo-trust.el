@@ -57,6 +57,15 @@ Returns the key without the first byte, or as-is if shorter than 2 bytes."
 (defvar-local jabber-omemo-trust--fetched nil
   "List of entries fetched from server bundles.")
 
+(defvar-local jabber-omemo-trust--refresh-token nil
+  "Unique token invalidating bundle callbacks from prior refreshes.")
+
+(defvar jabber-omemo-trust--delete-seq 0
+  "Monotonic sequence incremented on every OMEMO device deletion.")
+
+(defvar jabber-omemo-trust--device-deletes (make-hash-table :test #'equal)
+  "Map (ACCOUNT PEER DEVICE-ID) to the deletion sequence for that device.")
+
 ;;; Mode
 
 (eval-when-compile
@@ -191,6 +200,54 @@ Returns the key without the first byte, or as-is if shorter than 2 bytes."
 (defalias 'jabber-omemo-trust-device #'jabber-omemo-fingerprints)
 (defalias 'jabber-omemo-untrust-device #'jabber-omemo-fingerprints)
 
+(defun jabber-omemo-trust--fetch-bundles (buf jc account peer &optional exclude-did highlight-did)
+  "Fetch PEER's device list and bundles via JC into trust buffer BUF.
+ACCOUNT is the local bare JID.  When EXCLUDE-DID is non-nil, skip that
+device ID.  When HIGHLIGHT-DID is non-nil, apply the foreign-encrypted
+face to the device ID column.  Callbacks from superseded refreshes or
+for devices deleted since the refresh started are ignored."
+  (let ((token (cons nil nil))
+        (fetch-seq jabber-omemo-trust--delete-seq))
+    (with-current-buffer buf
+      (setq jabber-omemo-trust--fetched nil
+            jabber-omemo-trust--refresh-token token))
+    (jabber-omemo--fetch-device-list
+     jc peer
+     (lambda (device-ids)
+       (when (and (buffer-live-p buf)
+                  (eq token (buffer-local-value
+                             'jabber-omemo-trust--refresh-token buf)))
+         (dolist (did device-ids)
+           (unless (and exclude-did (= did exclude-did))
+             (let ((dev-key (list account peer did)))
+               (unless (> (gethash dev-key jabber-omemo-trust--device-deletes 0)
+                          fetch-seq)
+                 (jabber-omemo--fetch-bundle
+                  jc peer did
+                  (let ((did did)
+                        (dev-key dev-key))
+                    (lambda (bundle)
+                      (when-let* ((ik (and bundle (plist-get bundle :identity-key)))
+                                  ((buffer-live-p buf)))
+                        (with-current-buffer buf
+                          (when (and (eq token jabber-omemo-trust--refresh-token)
+                                     (<= (gethash dev-key
+                                                  jabber-omemo-trust--device-deletes 0)
+                                         fetch-seq))
+                            (jabber-omemo-store-ensure-trust account peer did ik)
+                            (let ((entry (jabber-omemo-trust--format-entry
+                                          (list :device-id did
+                                                :identity-key ik
+                                                :trust nil
+                                                :first-seen nil))))
+                              (when highlight-did
+                                (let ((cols (cadr entry)))
+                                  (aset cols 0
+                                        (propertize (aref cols 0)
+                                                    'face 'jabber-chat-nick-foreign-encrypted))))
+                              (push entry jabber-omemo-trust--fetched))
+                            (tabulated-list-print t))))))))))))))))
+
 ;;;###autoload
 (defun jabber-omemo-show-trust (jc jid)
   "Display OMEMO trust management for JID via connection JC."
@@ -207,34 +264,16 @@ Returns the key without the first byte, or as-is if shorter than 2 bytes."
     (user-error "OMEMO encryption requires the jabber-omemo-core native module"))
   (let* ((account (jabber-connection-bare-jid jc))
          (peer (jabber-jid-user jid))
-         (buf-name (format "*OMEMO trust: %s*" peer)))
-    (with-current-buffer (get-buffer-create buf-name)
+         (buf (get-buffer-create (format "*OMEMO trust: %s*" peer))))
+    (with-current-buffer buf
       (jabber-omemo-trust-mode)
       (setq jabber-omemo-trust--jc jc
             jabber-omemo-trust--account account
             jabber-omemo-trust--peer peer
             jabber-omemo-trust--fetched nil)
       (tabulated-list-print t)
-      (switch-to-buffer (current-buffer)))
-    (jabber-omemo--fetch-device-list
-     jc peer
-     (lambda (device-ids)
-       (dolist (did device-ids)
-         (jabber-omemo--fetch-bundle
-          jc peer did
-          (let ((did did))
-            (lambda (bundle)
-              (when-let* ((ik (and bundle (plist-get bundle :identity-key)))
-                          (buf (get-buffer buf-name)))
-                (jabber-omemo-store-ensure-trust account peer did ik)
-                (with-current-buffer buf
-                  (push (jabber-omemo-trust--format-entry
-                         (list :device-id did
-                               :identity-key ik
-                               :trust nil
-                               :first-seen nil))
-                        jabber-omemo-trust--fetched)
-                  (tabulated-list-print t)))))))))))
+      (switch-to-buffer buf))
+    (jabber-omemo-trust--fetch-bundles buf jc account peer)))
 
 ;;;###autoload
 (defun jabber-omemo-show-fingerprints (jc)
@@ -244,39 +283,17 @@ Fetches the device list and bundles from the server."
   (unless (eq (bound-and-true-p jabber-omemo--available) t)
     (user-error "OMEMO encryption requires the jabber-omemo-core native module"))
   (let* ((own-jid (jabber-connection-bare-jid jc))
-         (buf-name (format "*OMEMO fingerprints: %s*" own-jid))
+         (buf (get-buffer-create (format "*OMEMO fingerprints: %s*" own-jid)))
          (our-did (jabber-omemo--get-device-id jc)))
-    (with-current-buffer (get-buffer-create buf-name)
+    (with-current-buffer buf
       (jabber-omemo-trust-mode)
       (setq jabber-omemo-trust--jc jc
             jabber-omemo-trust--account own-jid
             jabber-omemo-trust--peer own-jid
             jabber-omemo-trust--fetched nil)
       (tabulated-list-print t)
-      (switch-to-buffer (current-buffer)))
-    (jabber-omemo--fetch-device-list
-     jc own-jid
-     (lambda (device-ids)
-       (dolist (did device-ids)
-         (unless (= did our-did)
-           (jabber-omemo--fetch-bundle
-            jc own-jid did
-            (let ((did did))
-              (lambda (bundle)
-                (when-let* ((ik (and bundle (plist-get bundle :identity-key)))
-                            (buf (get-buffer buf-name)))
-                  (jabber-omemo-store-ensure-trust own-jid own-jid did ik)
-                  (with-current-buffer buf
-                    (let* ((entry (jabber-omemo-trust--format-entry
-                                   (list :device-id did
-                                         :identity-key ik
-                                         :trust nil
-                                         :first-seen nil)))
-                           (cols (cadr entry)))
-                      (aset cols 0 (propertize (aref cols 0)
-                                               'face 'jabber-chat-nick-foreign-encrypted))
-                      (push entry jabber-omemo-trust--fetched))
-                    (tabulated-list-print t))))))))))))
+      (switch-to-buffer buf))
+    (jabber-omemo-trust--fetch-bundles buf jc own-jid own-jid our-did t)))
 
 ;;; Actions
 
@@ -323,8 +340,8 @@ Preserve the device's trust decision and fingerprint."
   (let ((did (jabber-omemo-trust--device-at-point)))
     (jabber-omemo-store-set-trust jabber-omemo-trust--account
                                   jabber-omemo-trust--peer did -1)
-    (jabber-omemo-store-delete-session jabber-omemo-trust--account
-                                       jabber-omemo-trust--peer did)
+    (jabber-omemo--delete-session jabber-omemo-trust--account
+                                  jabber-omemo-trust--peer did)
     (tabulated-list-print t)
     (message "Device %d marked as untrusted" did)))
 
@@ -347,6 +364,10 @@ server-side device list and delete its bundle PubSub node."
           (when (y-or-n-p (format "Remove device %d from server and delete local data? " did))
             (jabber-omemo--delete-session jabber-omemo-trust--account
                                          jabber-omemo-trust--peer did t)
+            (puthash (list jabber-omemo-trust--account
+                           jabber-omemo-trust--peer did)
+                     (cl-incf jabber-omemo-trust--delete-seq)
+                     jabber-omemo-trust--device-deletes)
             (setq jabber-omemo-trust--fetched
                   (cl-remove-if (lambda (entry) (= (car entry) did))
                                 jabber-omemo-trust--fetched))
@@ -362,6 +383,13 @@ server-side device list and delete its bundle PubSub node."
       (when (y-or-n-p (format "Delete key and session for device %d? " did))
         (jabber-omemo--delete-session jabber-omemo-trust--account
                                      jabber-omemo-trust--peer did t)
+        (puthash (list jabber-omemo-trust--account
+                       jabber-omemo-trust--peer did)
+                 (cl-incf jabber-omemo-trust--delete-seq)
+                 jabber-omemo-trust--device-deletes)
+        (setq jabber-omemo-trust--fetched
+              (cl-remove-if (lambda (entry) (= (car entry) did))
+                            jabber-omemo-trust--fetched))
         (tabulated-list-print t)
         (message "Device %d deleted" did)))))
 
@@ -378,34 +406,17 @@ server-side device list and delete its bundle PubSub node."
 Clears the cached device list for the peer, then fetches fresh
 data from PubSub and updates the buffer."
   (interactive)
-  (let ((jc jabber-omemo-trust--jc)
-        (peer jabber-omemo-trust--peer)
-        (account jabber-omemo-trust--account)
-        (buf (current-buffer)))
+  (let* ((jc jabber-omemo-trust--jc)
+         (peer jabber-omemo-trust--peer)
+         (account jabber-omemo-trust--account)
+         (own-p (jabber-omemo-trust--own-peer-p))
+         (our-did (and own-p (jabber-omemo--get-device-id jc)))
+         (buf (current-buffer)))
     (remhash (jabber-omemo--device-list-key account peer)
              jabber-omemo--device-lists)
     (setq jabber-omemo-trust--fetched nil)
     (tabulated-list-print t)
-    (jabber-omemo--fetch-device-list
-     jc peer
-     (lambda (device-ids)
-       (dolist (did device-ids)
-         (jabber-omemo--fetch-bundle
-          jc peer did
-          (let ((did did))
-            (lambda (bundle)
-              (when-let* ((ik (and bundle (plist-get bundle :identity-key)))
-                          ((buffer-live-p buf)))
-                (jabber-omemo-store-ensure-trust account peer did ik)
-                (with-current-buffer buf
-                  (push (jabber-omemo-trust--format-entry
-                         (list :device-id did
-                               :identity-key ik
-                               :trust nil
-                               :first-seen nil))
-                        jabber-omemo-trust--fetched)
-                  (tabulated-list-print t)))))))
-       (jabber-omemo--prefetch-sessions jc peer)))
+    (jabber-omemo-trust--fetch-bundles buf jc account peer our-did own-p)
     (message "Fetching devices for %s..." peer)))
 
 ;;; Popup menu
