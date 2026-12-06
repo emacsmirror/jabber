@@ -44,9 +44,10 @@ MBED_FLAGS ?= $(shell test -f $(MBED_ARCHIVE) && $(MBED_CHECK) \
 endif
 MBED_FLAGS ?= $(shell $(MBED_CHECK) && pkg-config --cflags --libs mbedcrypto 2>/dev/null)
 
-# As in picomemo's Makefile, openssl needs only libcrypto in practice; the
-# pkg-config fallback keeps builds working where no .pc file is installed.
-OPENSSL_FLAGS ?= $(shell pkg-config --cflags --libs libcrypto 2>/dev/null || echo -lcrypto)
+OPENSSL_MIN_VERSION = 3.0.0
+OPENSSL_CHECK = pkg-config --atleast-version=$(OPENSSL_MIN_VERSION) libcrypto 2>/dev/null
+# OpenSSL 3.0+ is required both for EVP_MAC/EVP_KDF APIs and GPLv3 license compatibility.
+OPENSSL_FLAGS ?= $(shell $(OPENSSL_CHECK) && pkg-config --cflags --libs libcrypto 2>/dev/null)
 
 ifeq ($(CRYPTO),openssl)
 CRYPTO_DRIVER = picomemo/openssl.c
@@ -72,14 +73,14 @@ all: $(INSTALL_DIR)/$(TARGET)
 FORCE:
 
 $(CRYPTO_STAMP): FORCE
-	@echo '$(CRYPTO)' | cmp -s - $@ 2>/dev/null || echo '$(CRYPTO)' > $@
+	@printf '%s:%s\n' '$(CRYPTO)' '$(MBED_STATIC)' | cmp -s - $@ 2>/dev/null || printf '%s:%s\n' '$(CRYPTO)' '$(MBED_STATIC)' > $@
 
 $(TARGET): $(SRCS) picomemo/omemo.h picomemo/driver.h $(CRYPTO_STAMP)
 ifeq ($(CRYPTO_FLAGS),)
 ifeq ($(CRYPTO),mbedtls)
 	$(error libmbedcrypto >= $(MBED_MIN_VERSION) not found$(if $(MBED_STATIC), (MBED_STATIC needs libmbedcrypto.a)). Install libmbedtls-dev or set CRYPTO_FLAGS manually)
 else
-	$(error OpenSSL development files not found. Install libssl-dev or set CRYPTO_FLAGS manually)
+	$(error OpenSSL libcrypto >= $(OPENSSL_MIN_VERSION) not found. Install libssl-dev (>= 3.0) or set CRYPTO_FLAGS manually)
 endif
 endif
 	$(CC) $(CFLAGS) $(CRYPTO_CPPFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(CRYPTO_FLAGS) $(LDLIBS)

@@ -9,6 +9,21 @@
 #include "picomemo/driver.h"
 
 static int fail_cbc;
+static uint64_t rng_state = 0x9e3779b97f4a7c15ULL;
+
+/* picomemo's weak omemoRandom only supports Linux; give standalone C tests
+ * a deterministic callback so native-check runs on macOS and BSD too. */
+static int test_random(void *p, size_t n) {
+  uint8_t *out = p;
+  for (size_t i = 0; i < n; i++) {
+    uint64_t x = (rng_state += 0x9e3779b97f4a7c15ULL);
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    out[i] = (uint8_t)(x ^ (x >> 31));
+  }
+  return 0;
+}
+
 int __real_omemoDriverAesEncrypt(omemoKey k, size_t n, uint8_t iv[static 16],
                                  const uint8_t *s, uint8_t *d);
 int __wrap_omemoDriverAesEncrypt(omemoKey k, size_t n, uint8_t iv[static 16],
@@ -81,6 +96,7 @@ static void store_roundtrip(void) {
 
 int main(int argc, char **argv) {
   assert(argc == 2);
+  omemoSetCallbacks(NULL, NULL, test_random);
   if (!strcmp(argv[1], "encrypt"))
     encrypt_failure();
   else {

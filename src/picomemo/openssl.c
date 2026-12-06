@@ -16,6 +16,7 @@
  * PERFORMANCE OF THIS SOFTWARE.
  */
 
+#include <limits.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
 #include <openssl/kdf.h>
@@ -48,6 +49,7 @@ c:return r;
 
 int omemoDriverAesEncrypt(omemoKey k, size_t n, uint8_t iv[static 16], const uint8_t *s, uint8_t *d) {
   int len, r = OMEMO_ECRYPTO;
+  if (n > INT_MAX) return r;
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
   if (!ctx) goto b;
   TRY(EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, k, iv));
@@ -63,6 +65,7 @@ b:return r;
 
 int omemoDriverAesDecrypt(omemoKey k, size_t n, uint8_t iv[static 16], const uint8_t *s, uint8_t *d) {
   int len, r = OMEMO_ECRYPTO;
+  if (n > INT_MAX) return r;
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
   if (!ctx) goto b;
   TRY(EVP_DecryptInit_ex(ctx, EVP_aes_256_cbc(), NULL, k, iv));
@@ -98,6 +101,7 @@ c:return r;
 
 int omemoDriverGcmEncrypt(uint8_t *d, const uint8_t key[static 16], size_t n, const uint8_t iv[static 12], uint8_t tag[static 16], const uint8_t *s) {
   int len, r = OMEMO_ECRYPTO;
+  if (n > INT_MAX) return r;
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
   if (!ctx) goto b;
   TRY(EVP_EncryptInit_ex(ctx, EVP_aes_128_gcm(), NULL, NULL, NULL));
@@ -115,6 +119,7 @@ b:return r;
 
 int omemoDriverGcmDecrypt(uint8_t *d, const uint8_t key[static 16], size_t n, const uint8_t iv[static 12], const uint8_t *tag, size_t tagn, const uint8_t *s) {
   int len, r = OMEMO_ECRYPTO;
+  if (n > INT_MAX) return r;
   EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
   if (!ctx) goto b;
   TRY(EVP_DecryptInit_ex(ctx, EVP_aes_128_gcm(), NULL, NULL, NULL));

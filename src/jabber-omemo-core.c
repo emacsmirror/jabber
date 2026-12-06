@@ -12,14 +12,18 @@
  */
 
 #include <emacs-module.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
-#if defined(__ANDROID__)
+#if defined(__APPLE__) || defined(__OpenBSD__) || defined(__FreeBSD__) || \
+    defined(__NetBSD__) || defined(__DragonFly__)
+#define JABBER_OMEMO_USE_ARC4RANDOM 1
+#elif defined(__ANDROID__)
 #include <unistd.h>
 #include <sys/syscall.h>
 #define getrandom(buf,buflen,flags) syscall(SYS_getrandom,buf,buflen,flags)
-#elif !defined(__OpenBSD__)
+#else
 #include <sys/random.h>
 #endif
 
@@ -37,12 +41,16 @@ int plugin_is_GPL_compatible;
 
 int omemoRandom(void *p, size_t n)
 {
-#if defined(__OpenBSD__)
+#ifdef JABBER_OMEMO_USE_ARC4RANDOM
     /* arc4random_buf fills any size and has no error return. */
     arc4random_buf(p, n);
     return 0;
 #else
-    return getrandom(p, n, 0) != (ssize_t)n;
+    ssize_t r;
+    do {
+        r = getrandom(p, n, 0);
+    } while (r < 0 && errno == EINTR);
+    return r != (ssize_t)n;
 #endif
 }
 
@@ -80,7 +88,7 @@ struct native_session {
 #define SKIPPED_KEY_SIZE 68
 
 static void
-skipped_clear(void *ptr, size_t size)
+secure_zero(void *ptr, size_t size)
 {
     volatile unsigned char *p = ptr;
     while (size--)
@@ -97,7 +105,7 @@ static void
 skipped_drop(struct native_session *session)
 {
     if (session->keys) {
-        skipped_clear(session->keys,
+        secure_zero(session->keys,
                       session->cap * sizeof(struct skipped_key));
         free(session->keys);
     }
@@ -110,7 +118,7 @@ skipped_add(struct native_session *session, uint32_t nr,
             const uint8_t *dh, const uint8_t *mk)
 {
     if (session->count == SKIPPED_KEYS_MAX) {
-        skipped_clear(&session->keys[0], sizeof session->keys[0]);
+        secure_zero(&session->keys[0], sizeof session->keys[0]);
         memmove(&session->keys[0], &session->keys[1],
                 (session->count - 1) * sizeof session->keys[0]);
         session->count--;
@@ -119,11 +127,14 @@ skipped_add(struct native_session *session, uint32_t nr,
         size_t ncap = session->cap ? session->cap * 2 : 16;
         if (ncap > SKIPPED_KEYS_MAX)
             ncap = SKIPPED_KEYS_MAX;
-        struct skipped_key *n = realloc(session->keys, ncap * sizeof *n);
+        struct skipped_key *n = calloc(ncap, sizeof *n);
         if (!n)
             return 1;
-        memset(n + session->cap, 0,
-               (ncap - session->cap) * sizeof *n);
+        if (session->keys) {
+            memcpy(n, session->keys, session->count * sizeof *n);
+            secure_zero(session->keys, session->cap * sizeof *n);
+            free(session->keys);
+        }
         session->keys = n;
         session->cap = ncap;
     }
@@ -154,10 +165,10 @@ int omemoRemoveMessageKey(struct omemoSession *s,
     for (size_t i = 0; i < session->count; i++) {
         struct skipped_key *sk = &session->keys[i];
         if (sk->nr == k->nr && !memcmp(sk->dh, k->dh, 32)) {
-            skipped_clear(sk, sizeof *sk);
+            secure_zero(sk, sizeof *sk);
             memmove(sk, sk + 1,
                     (session->count - i - 1) * sizeof *sk);
-            skipped_clear(&session->keys[session->count - 1],
+            secure_zero(&session->keys[session->count - 1],
                           sizeof(struct skipped_key));
             session->count--;
             return 0;
@@ -330,7 +341,7 @@ extract_exact_unibyte(emacs_env *env, emacs_value arg, uint8_t *buf,
 static void
 free_store(void *ptr)
 {
-    skipped_clear(ptr, sizeof(struct omemoStore));
+    secure_zero(ptr, sizeof(struct omemoStore));
     free(ptr);
 }
 
@@ -339,7 +350,7 @@ free_session(void *ptr)
 {
     struct native_session *session = ptr;
     skipped_drop(session);
-    skipped_clear(&session->session, sizeof session->session);
+    secure_zero(&session->session, sizeof session->session);
     free(ptr);
 }
 
@@ -405,6 +416,7 @@ F_setup_store(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     struct omemoStore store;
     int rc = omemoSetupStore(&store);
     if (rc) {
+        secure_zero(&store, sizeof store);
         signal_error(env, rc, "omemoSetupStore failed");
         return Qnil_v;
     }
@@ -412,15 +424,15 @@ F_setup_store(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     size_t sz = omemoGetSerializedStoreSize(&store);
     uint8_t *buf = malloc(sz);
     if (!buf) {
-        skipped_clear(&store, sizeof store);
+        secure_zero(&store, sizeof store);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
     }
     omemoSerializeStore(buf, &store);
 
     emacs_value result = make_unibyte(env, buf, sz);
-    skipped_clear(buf, sz);
-    skipped_clear(&store, sizeof store);
+    secure_zero(buf, sz);
+    secure_zero(&store, sizeof store);
     free(buf);
     return result;
 }
@@ -446,7 +458,7 @@ F_deserialize_store(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
     copy_string_contents(env, args[0], (char *)blob, &bloblen);
     if (env->non_local_exit_check(env)) {
-        skipped_clear(blob, (size_t)bloblen);
+        secure_zero(blob, (size_t)bloblen);
         free(blob);
         return Qnil_v;
     }
@@ -455,17 +467,17 @@ F_deserialize_store(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     struct omemoStore *store = calloc(1, sizeof(*store));
     if (!store) {
-        skipped_clear(blob, datalen);
+        secure_zero(blob, datalen);
         free(blob);
         signal_error(env, -1, "calloc failed");
         return Qnil_v;
     }
 
     int rc = omemoDeserializeStore(blob, datalen, store);
-    skipped_clear(blob, datalen);
+    secure_zero(blob, datalen);
     free(blob);
     if (rc) {
-        skipped_clear(store, sizeof *store);
+        secure_zero(store, sizeof *store);
         free(store);
         signal_error(env, rc, "omemoDeserializeStore failed");
         return Qnil_v;
@@ -495,7 +507,7 @@ F_serialize_store(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     omemoSerializeStore(buf, store);
 
     emacs_value result = make_unibyte(env, buf, sz);
-    skipped_clear(buf, sz);
+    secure_zero(buf, sz);
     free(buf);
     return result;
 }
@@ -619,12 +631,12 @@ F_remove_pre_key(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     if (env->non_local_exit_check(env))
         return Qnil_v;
 
-    if (id <= 0)
+    if (id <= 0 || id > UINT32_MAX)
         return Qnil_v;
 
     for (int i = 0; i < OMEMO_NUMPREKEYS; i++) {
         if (store->prekeys[i].id == (uint32_t)id) {
-            memset(&store->prekeys[i], 0, sizeof(struct omemoPreKey));
+            secure_zero(&store->prekeys[i], sizeof(struct omemoPreKey));
             return Qt_v;
         }
     }
@@ -667,13 +679,15 @@ F_encrypt_message(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
     copy_string_contents(env, args[0], (char *)plaintext, &ptlen);
     if (env->non_local_exit_check(env)) {
+        secure_zero(plaintext, (size_t)ptlen);
         free(plaintext);
         return Qnil_v;
     }
     size_t msglen = (size_t)(ptlen - 1);
 
-    uint8_t *ciphertext = malloc(msglen);
+    uint8_t *ciphertext = malloc(msglen ? msglen : 1);
     if (!ciphertext) {
+        secure_zero(plaintext, (size_t)ptlen);
         free(plaintext);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
@@ -683,8 +697,10 @@ F_encrypt_message(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     uint8_t iv[12];
 
     int rc = omemoEncryptMessage(ciphertext, key, iv, plaintext, msglen);
+    secure_zero(plaintext, (size_t)ptlen);
     free(plaintext);
     if (rc) {
+        secure_zero(key, sizeof key);
         free(ciphertext);
         signal_error(env, rc, "omemoEncryptMessage failed");
         return Qnil_v;
@@ -694,6 +710,7 @@ F_encrypt_message(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     emacs_value plist_args[6];
     plist_args[0] = Qkey;
     plist_args[1] = make_unibyte(env, key, 32);
+    secure_zero(key, sizeof key);
     plist_args[2] = Qiv;
     plist_args[3] = make_unibyte(env, iv, 12);
     plist_args[4] = Qciphertext;
@@ -731,18 +748,21 @@ F_decrypt_message(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     uint8_t *ciphertext = malloc((size_t)ctlen_raw);
     if (!ciphertext) {
+        secure_zero(key, sizeof key);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
     }
     copy_string_contents(env, args[2], (char *)ciphertext, &ctlen_raw);
     if (env->non_local_exit_check(env)) {
+        secure_zero(key, sizeof key);
         free(ciphertext);
         return Qnil_v;
     }
     size_t ctlen = (size_t)(ctlen_raw - 1);
 
-    uint8_t *plaintext = malloc(ctlen);
+    uint8_t *plaintext = malloc(ctlen ? ctlen : 1);
     if (!plaintext) {
+        secure_zero(key, sizeof key);
         free(ciphertext);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
@@ -750,14 +770,17 @@ F_decrypt_message(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     int rc = omemoDecryptMessage(plaintext, key, 32, iv, ciphertext,
                                  ctlen);
+    secure_zero(key, sizeof key);
     free(ciphertext);
     if (rc) {
+        secure_zero(plaintext, ctlen);
         free(plaintext);
         signal_error(env, rc, "omemoDecryptMessage failed");
         return Qnil_v;
     }
 
     emacs_value result = make_unibyte(env, plaintext, ctlen);
+    secure_zero(plaintext, ctlen);
     free(plaintext);
     return result;
 }
@@ -815,13 +838,23 @@ F_initiate_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
                               "pre-key must be exactly 33 bytes"))
         return Qnil_v;
 
-    uint32_t spk_id = (uint32_t)env->extract_integer(env, args[5]);
+    intmax_t spk_id_raw = env->extract_integer(env, args[5]);
     if (env->non_local_exit_check(env))
         return Qnil_v;
+    if (spk_id_raw < 0 || spk_id_raw > UINT32_MAX) {
+        signal_error(env, OMEMO_EPARAM, "signed pre-key id is out of range");
+        return Qnil_v;
+    }
+    uint32_t spk_id = (uint32_t)spk_id_raw;
 
-    uint32_t pk_id = (uint32_t)env->extract_integer(env, args[6]);
+    intmax_t pk_id_raw = env->extract_integer(env, args[6]);
     if (env->non_local_exit_check(env))
         return Qnil_v;
+    if (pk_id_raw < 0 || pk_id_raw > UINT32_MAX) {
+        signal_error(env, OMEMO_EPARAM, "pre-key id is out of range");
+        return Qnil_v;
+    }
+    uint32_t pk_id = (uint32_t)pk_id_raw;
 
     struct native_session *session = calloc(1, sizeof(*session));
     if (!session) {
@@ -832,6 +865,7 @@ F_initiate_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     int rc = omemoInitiateSession(&session->session, store, sig, spk, ik, pk,
                                   spk_id, pk_id);
     if (rc) {
+        secure_zero(session, sizeof *session);
         free(session);
         signal_error(env, rc, "omemoInitiateSession failed");
         return Qnil_v;
@@ -902,7 +936,7 @@ F_serialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
 
     emacs_value result = make_unibyte(env, buf, sz);
-    skipped_clear(buf, sz);
+    secure_zero(buf, sz);
     free(buf);
     return result;
 }
@@ -927,6 +961,7 @@ F_deserialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
     copy_string_contents(env, args[0], (char *)blob, &bloblen);
     if (env->non_local_exit_check(env)) {
+        secure_zero(blob, (size_t)bloblen);
         free(blob);
         return Qnil_v;
     }
@@ -934,6 +969,7 @@ F_deserialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     struct native_session *session = calloc(1, sizeof(*session));
     if (!session) {
+        secure_zero(blob, datalen);
         free(blob);
         signal_error(env, -1, "calloc failed");
         return Qnil_v;
@@ -944,7 +980,7 @@ F_deserialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     uint32_t key_count = 0;
     if (session_envelope_p(blob, datalen)) {
         if (datalen < SESSION_HEADER_SIZE || read_u32(blob + 8) != SESSION_VERSION) {
-            skipped_clear(blob, datalen);
+            secure_zero(blob, datalen);
             free(blob);
             free(session);
             signal_error(env, OMEMO_ECORRUPT, "invalid session envelope");
@@ -958,7 +994,7 @@ F_deserialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
                         SKIPPED_KEY_SIZE ||
             SESSION_HEADER_SIZE + raw_size +
                 (size_t)key_count * SKIPPED_KEY_SIZE != datalen) {
-            skipped_clear(blob, datalen);
+            secure_zero(blob, datalen);
             free(blob);
             free(session);
             signal_error(env, OMEMO_ECORRUPT, "malformed session envelope");
@@ -975,7 +1011,7 @@ F_deserialize_session(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
                 break;
             }
     }
-    skipped_clear(blob, datalen);
+    secure_zero(blob, datalen);
     free(blob);
     if (rc) {
         skipped_drop(session);
@@ -1010,7 +1046,7 @@ F_legacy_session_blob_p(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
     emacs_value result = session_envelope_p(blob, (size_t)bloblen - 1)
                          ? Qnil_v : Qt_v;
-    skipped_clear(blob, (size_t)bloblen - 1);
+    secure_zero(blob, (size_t)bloblen - 1);
     free(blob);
     return result;
 }
@@ -1037,6 +1073,7 @@ F_encrypt_key(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     memset(&msg, 0, sizeof(msg));
 
     int rc = omemoEncryptKey(&native->session, &msg, keybuf, keylen);
+    secure_zero(keybuf, sizeof keybuf);
     if (rc) {
         signal_error(env, rc, "omemoEncryptKey failed");
         return Qnil_v;
@@ -1108,6 +1145,7 @@ F_decrypt_key(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     native->decrypt_new_count = 0;
     free(msgbuf);
     if (rc) {
+        secure_zero(key, sizeof key);
         skipped_drop(native);
         native->keys = old_keys;
         native->count = native->cap = old_count;
@@ -1115,11 +1153,13 @@ F_decrypt_key(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
         return Qnil_v;
     }
     if (old_keys) {
-        skipped_clear(old_keys, old_count * sizeof *old_keys);
+        secure_zero(old_keys, old_count * sizeof *old_keys);
         free(old_keys);
     }
 
-    return make_unibyte(env, key, keyn);
+    emacs_value result = make_unibyte(env, key, keyn);
+    secure_zero(key, sizeof key);
+    return result;
 }
 
 /*  jabber-omemo--session-skipped-keys  */
@@ -1158,7 +1198,7 @@ F_session_skipped_keys(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
         emacs_value cons_args[] = { entry, result };
         result = env->funcall(env, Qcons, 2, cons_args);
     }
-    skipped_clear(snapshot, count * sizeof *snapshot);
+    secure_zero(snapshot, count * sizeof *snapshot);
     free(snapshot);
     return result;
 }
@@ -1273,11 +1313,16 @@ parse_skipped_key(emacs_env *env,
     if (extract_exact_unibyte(env, dh, dh_buf, 32,
                               "skipped dh key must be exactly 32 bytes") ||
         extract_exact_unibyte(env, mk, mk_buf, 32,
-                              "skipped message key must be exactly 32 bytes"))
+                              "skipped message key must be exactly 32 bytes")) {
+        secure_zero(dh_buf, sizeof dh_buf);
+        secure_zero(mk_buf, sizeof mk_buf);
         return -1;
+    }
     key->nr = (uint32_t)number;
     memcpy(key->dh, dh_buf, sizeof key->dh);
     memcpy(key->mk, mk_buf, sizeof key->mk);
+    secure_zero(dh_buf, sizeof dh_buf);
+    secure_zero(mk_buf, sizeof mk_buf);
     return 0;
 }
 
@@ -1310,9 +1355,11 @@ F_session_set_skipped_keys(emacs_env *env, ptrdiff_t nargs,
             parse_skipped_key(env, &symbols, entry, &key))
             goto fail;
         if (skipped_add(&temporary, key.nr, key.dh, key.mk)) {
+            secure_zero(&key, sizeof key);
             signal_error(env, OMEMO_ESTORE, "cannot store skipped key");
             goto fail;
         }
+        secure_zero(&key, sizeof key);
     }
 
     skipped_drop(session);
@@ -1437,42 +1484,41 @@ F_aesgcm_decrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     /* Extract 32-byte key */
     uint8_t key[33];
-    size_t keylen;
-    if (extract_unibyte(env, args[0], key, sizeof(key), &keylen))
+    if (extract_exact_unibyte(env, args[0], key, 32,
+                              "aesgcm key must be exactly 32 bytes"))
         return Qnil_v;
-    if (keylen != 32) {
-        signal_error(env, -1, "aesgcm key must be exactly 32 bytes");
-        return Qnil_v;
-    }
 
     /* Extract 12-byte IV */
     uint8_t iv[13];
-    size_t ivlen;
-    if (extract_unibyte(env, args[1], iv, sizeof(iv), &ivlen))
-        return Qnil_v;
-    if (ivlen != 12) {
-        signal_error(env, -1, "aesgcm IV must be exactly 12 bytes");
+    if (extract_exact_unibyte(env, args[1], iv, 12,
+                              "aesgcm IV must be exactly 12 bytes")) {
+        secure_zero(key, sizeof key);
         return Qnil_v;
     }
 
     /* Extract ciphertext + 16-byte GCM auth tag */
     ptrdiff_t ct_raw = 0;
     copy_string_contents(env, args[2], NULL, &ct_raw);
-    if (env->non_local_exit_check(env))
+    if (env->non_local_exit_check(env)) {
+        secure_zero(key, sizeof key);
         return Qnil_v;
+    }
 
     uint8_t *ctbuf = malloc((size_t)ct_raw);
     if (!ctbuf) {
+        secure_zero(key, sizeof key);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
     }
     copy_string_contents(env, args[2], (char *)ctbuf, &ct_raw);
     if (env->non_local_exit_check(env)) {
+        secure_zero(key, sizeof key);
         free(ctbuf);
         return Qnil_v;
     }
     size_t total = (size_t)(ct_raw - 1);
     if (total < 16) {
+        secure_zero(key, sizeof key);
         free(ctbuf);
         signal_error(env, -1, "aesgcm ciphertext too short (need >= 16 bytes for tag)");
         return Qnil_v;
@@ -1481,17 +1527,20 @@ F_aesgcm_decrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     size_t ct_len = total - 16;
     const uint8_t *tag = ctbuf + ct_len;
 
-    uint8_t *plaintext = malloc(ct_len);
+    uint8_t *plaintext = malloc(ct_len ? ct_len : 1);
     if (!plaintext) {
+        secure_zero(key, sizeof key);
         free(ctbuf);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
     }
 
     int rc = aesgcm_decrypt(plaintext, ctbuf, ct_len, tag, key, iv);
+    secure_zero(key, sizeof key);
 
     if (rc) {
         free(ctbuf);
+        secure_zero(plaintext, ct_len);
         free(plaintext);
         signal_error(env, rc, "AES-256-GCM decryption failed");
         return Qnil_v;
@@ -1499,6 +1548,7 @@ F_aesgcm_decrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
 
     emacs_value result = make_unibyte(env, plaintext, ct_len);
     free(ctbuf);
+    secure_zero(plaintext, ct_len);
     free(plaintext);
     return result;
 }
@@ -1524,6 +1574,7 @@ F_aesgcm_encrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     }
     copy_string_contents(env, args[0], (char *)ptbuf, &pt_raw);
     if (env->non_local_exit_check(env)) {
+        secure_zero(ptbuf, (size_t)pt_raw);
         free(ptbuf);
         return Qnil_v;
     }
@@ -1533,11 +1584,14 @@ F_aesgcm_encrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     uint8_t key[32];
     uint8_t iv[12];
     if (omemoRandom(key, sizeof(key))) {
+        secure_zero(ptbuf, (size_t)pt_raw);
         free(ptbuf);
         signal_error(env, -1, "getrandom failed for key");
         return Qnil_v;
     }
     if (omemoRandom(iv, sizeof(iv))) {
+        secure_zero(key, sizeof key);
+        secure_zero(ptbuf, (size_t)pt_raw);
         free(ptbuf);
         signal_error(env, -1, "getrandom failed for IV");
         return Qnil_v;
@@ -1546,15 +1600,19 @@ F_aesgcm_encrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     /* Allocate output: ciphertext + 16-byte GCM auth tag */
     uint8_t *outbuf = malloc(pt_len + 16);
     if (!outbuf) {
+        secure_zero(key, sizeof key);
+        secure_zero(ptbuf, (size_t)pt_raw);
         free(ptbuf);
         signal_error(env, -1, "malloc failed");
         return Qnil_v;
     }
 
     int rc = aesgcm_encrypt(outbuf, outbuf + pt_len, ptbuf, pt_len, key, iv);
+    secure_zero(ptbuf, (size_t)pt_raw);
     free(ptbuf);
 
     if (rc) {
+        secure_zero(key, sizeof key);
         free(outbuf);
         signal_error(env, rc, "AES-256-GCM encryption failed");
         return Qnil_v;
@@ -1564,6 +1622,7 @@ F_aesgcm_encrypt(emacs_env *env, ptrdiff_t nargs, emacs_value *args,
     emacs_value plist_args[6];
     plist_args[0] = Qkey;
     plist_args[1] = make_unibyte(env, key, 32);
+    secure_zero(key, sizeof key);
     plist_args[2] = Qiv;
     plist_args[3] = make_unibyte(env, iv, 12);
     plist_args[4] = Qciphertext;

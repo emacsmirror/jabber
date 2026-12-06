@@ -14,7 +14,8 @@
 #if defined(__ANDROID__) || defined(TEST_ANDROID)
 #include <stdarg.h>
 #include <sys/syscall.h>
-#elif !defined(__OpenBSD__)
+#elif !(defined(__APPLE__) || defined(__OpenBSD__) || defined(__FreeBSD__) || \
+        defined(__NetBSD__) || defined(__DragonFly__))
 #include <sys/random.h>
 #endif
 
@@ -29,6 +30,10 @@ static ssize_t test_getrandom(void *p, size_t n, unsigned int flags)
     requested = n;
     if (failure == 1) {
         errno = EIO;
+        return -1;
+    }
+    if (failure == 3 && calls == 1) {
+        errno = EINTR;
         return -1;
     }
     memset(p, 0xa5, n);
@@ -98,21 +103,28 @@ int main(void)
         for (size_t j = 1; j <= n; j++)
             assert(buf[j] == 0xa5);
     }
-#if defined(__OpenBSD__)
+#ifdef JABBER_OMEMO_USE_ARC4RANDOM
     /* A mistaken getrandom path must not pass the success checks above. */
     failure = 1;
     assert(omemoRandom(buf, 32) == 0);
-    puts("OpenBSD API simulation: full fills and zero-success passed");
+    puts("arc4random_buf API simulation: full fills and zero-success passed");
 #else
     for (failure = 1; failure <= 2; failure++) {
         assert(omemoRandom(buf, 32) != 0);
         uint8_t key[32], iv[12], plaintext[1] = {0}, ciphertext[1];
         assert(omemoEncryptMessage(ciphertext, key, iv, plaintext, 1) != 0);
     }
+    failure = 3;
+    calls = 0;
+    memset(buf, 0x5a, sizeof(buf));
+    assert(omemoRandom(buf, 32) == 0);
+    assert(calls == 2);
+    for (size_t j = 0; j < 32; j++)
+        assert(buf[j] == 0xa5);
 #if defined(__ANDROID__)
-    puts("Android syscall API simulation: full fills, errors and short reads passed");
+    puts("Android syscall API simulation: full fills, EINTR retries, errors and short reads passed");
 #else
-    puts("getrandom API: full fills, errors and short-read propagation passed");
+    puts("getrandom API: full fills, EINTR retries, errors and short-read propagation passed");
 #endif
 #endif
     return 0;

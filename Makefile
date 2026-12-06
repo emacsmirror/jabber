@@ -168,6 +168,7 @@ clean: clean-elc clean-module
 prefix      ?= /usr/local
 datarootdir ?= $(prefix)/share
 lispdir     ?= $(datarootdir)/emacs/site-lisp/jabber
+SOEXT       := $(if $(filter Darwin,$(shell uname)),.dylib,.so)
 
 check:
 	$(MAKE) test
@@ -177,7 +178,7 @@ install: build
 	install -d $(DESTDIR)$(lispdir)
 	install -m 644 lisp/*.el $(DESTDIR)$(lispdir)/
 	-install -m 644 lisp/*.elc $(DESTDIR)$(lispdir)/
-	-install -m 755 lisp/jabber-omemo-core.so $(DESTDIR)$(lispdir)/
+	-install -m 755 lisp/jabber-omemo-core$(SOEXT) $(DESTDIR)$(lispdir)/
 
 uninstall:
 	rm -rf $(DESTDIR)$(lispdir)

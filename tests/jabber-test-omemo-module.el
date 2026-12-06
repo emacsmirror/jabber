@@ -895,6 +895,24 @@ Alice has initiated a session towards Bob's bundle."
                              (plist-get m1 :pre-key-p)
                              (plist-get m1 :data))))))))
 
+(ert-deftest jabber-test-omemo-module-empty-payload-roundtrip ()
+  "Empty payloads round-trip through OMEMO and AES-256-GCM helpers."
+  (let* ((enc (jabber-omemo--encrypt-message ""))
+         (dec (jabber-omemo--decrypt-message
+               (plist-get enc :key) (plist-get enc :iv)
+               (plist-get enc :ciphertext))))
+    (should (equal "" dec)))
+  (let* ((enc (jabber-omemo--aesgcm-encrypt ""))
+         (dec (jabber-omemo--aesgcm-decrypt
+               (plist-get enc :key) (plist-get enc :iv)
+               (plist-get enc :ciphertext))))
+    (should (= 16 (length (plist-get enc :ciphertext))))
+    (should (equal "" dec)))
+  (should-error
+   (jabber-omemo--aesgcm-decrypt
+    (make-string 40 ?k) (make-string 12 ?i) (make-string 16 ?c))
+   :type 'jabber-omemo-error))
+
 ;;; Group: Unloadable module
 
 (ert-deftest jabber-test-omemo-module-unloadable-disables-omemo ()
