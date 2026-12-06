@@ -27,7 +27,7 @@ See the [[https://xmpp.org/software/jabber-el/][xmpp.org page]] for the full lis
 OMEMO end-to-end encryption uses a native C module built from the
 vendored [[https://github.com/mierenhoop/picomemo][picomemo]] source.  Build dependencies: a C compiler,
 =pkg-config=, and either Mbed TLS 3.0 or later (=mbedcrypto=) or OpenSSL
-(headers and =libcrypto=).
+3.0 or later (headers and =libcrypto=).
 
 Build the module from the ELPA package directory:
 

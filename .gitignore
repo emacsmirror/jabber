@@ -11,6 +11,7 @@ jabber.info
 .worktrees/
 refs/
 .test-results/
+src/.crypto-backend
 src/*.so
 src/*.dylib
 src/omemo-c-test

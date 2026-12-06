@@ -46,7 +46,7 @@ MBED_FLAGS ?= $(shell $(MBED_CHECK) && pkg-config --cflags --libs mbedcrypto 2>/
 
 # As in picomemo's Makefile, openssl needs only libcrypto in practice; the
 # pkg-config fallback keeps builds working where no .pc file is installed.
-OPENSSL_FLAGS ?= $(shell pkg-config --cflags --libs openssl 2>/dev/null || echo -lcrypto)
+OPENSSL_FLAGS ?= $(shell pkg-config --cflags --libs libcrypto 2>/dev/null || echo -lcrypto)
 
 ifeq ($(CRYPTO),openssl)
 CRYPTO_DRIVER = picomemo/openssl.c
@@ -97,7 +97,7 @@ $(CBC_TEST_OBJECT): picomemo/omemo.c picomemo/omemo.h picomemo/driver.h
 	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
 	  -DomemoDriverAesEncrypt=__wrap_omemoDriverAesEncrypt -c -o $@ $<
 
-$(TEST_TARGET): ../tests/omemo-c-test.c $(CBC_TEST_OBJECT) picomemo/hacl.c $(CRYPTO_DRIVER) picomemo/omemo.h picomemo/driver.h
+$(TEST_TARGET): ../tests/omemo-c-test.c $(CBC_TEST_OBJECT) picomemo/hacl.c $(CRYPTO_DRIVER) picomemo/omemo.h picomemo/driver.h $(CRYPTO_STAMP)
 	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
 	  -D__real_omemoDriverAesEncrypt=omemoDriverAesEncrypt -o $@ $< \
 	  $(CBC_TEST_OBJECT) picomemo/hacl.c $(CRYPTO_DRIVER) $(CRYPTO_FLAGS) $(LDLIBS)
@@ -107,7 +107,7 @@ RANDOM_TESTS = omemo-random-test omemo-random-openbsd-test
 ifeq ($(UNAME),Linux)
 RANDOM_TESTS += omemo-random-android-test
 endif
-$(RANDOM_TESTS): ../tests/omemo-random-test.c $(SRCS) picomemo/omemo.h picomemo/driver.h
+$(RANDOM_TESTS): ../tests/omemo-random-test.c $(SRCS) picomemo/omemo.h picomemo/driver.h $(CRYPTO_STAMP)
 	$(CC) $(CFLAGS) -UNDEBUG $(TEST_CFLAGS) $(CRYPTO_CPPFLAGS) \
 	  $(if $(filter omemo-random-openbsd-test,$@),-DTEST_OPENBSD) \
 	  $(if $(filter omemo-random-android-test,$@),-DTEST_ANDROID) \

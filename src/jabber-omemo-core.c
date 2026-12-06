@@ -12,6 +12,7 @@
  */
 
 #include <emacs-module.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(__ANDROID__)
@@ -1365,6 +1366,8 @@ aesgcm_encrypt(uint8_t *out, uint8_t tag[16], const uint8_t *in, size_t n,
                const uint8_t key[32], const uint8_t iv[12])
 {
 #ifdef JABBER_OMEMO_OPENSSL
+    if (n > INT_MAX)
+        return -1;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     int len = 0, rc = -1;
     if (!ctx)
@@ -1396,6 +1399,8 @@ aesgcm_decrypt(uint8_t *out, const uint8_t *in, size_t n,
                const uint8_t iv[12])
 {
 #ifdef JABBER_OMEMO_OPENSSL
+    if (n > INT_MAX)
+        return -1;
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     int len = 0, rc = -1;
     if (!ctx)

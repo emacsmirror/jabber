@@ -186,6 +186,7 @@
               gnupg
               jabber.full.emacsWithPackages
               mbedtls
+              openssl
               pkg-config
             ];
 
